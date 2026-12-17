@@ -608,16 +608,17 @@
   /** From native multi-year weather + designs: per-year local arrays + TMY profile */
   function processResource(w, pv, wd, opts) {
     const tz = opts.tz;
+    const ww = opts.windWeather || w;           // wind may sit at a separate location
     const pvRes = simulatePV(w, pv);
-    const wRes = simulateWind(w, wd);
+    const wRes = simulateWind(ww, wd);
     const years = [];
     for (let y = w.years[0]; y <= w.years[1]; y++) {
       years.push({
         year: y,
-        solar: toLocalYear(pvRes.p, w.t0, tz, y), wind: toLocalYear(wRes.p, w.t0, tz, y),
+        solar: toLocalYear(pvRes.p, w.t0, tz, y), wind: toLocalYear(wRes.p, ww.t0, tz, y),
         ghi: toLocalYear(w.ghi, w.t0, tz, y), dni: toLocalYear(w.dni, w.t0, tz, y), dhi: toLocalYear(w.dhi, w.t0, tz, y),
-        temp: toLocalYear(w.temp, w.t0, tz, y), wind100: toLocalYear(w.wsHi, w.t0, tz, y), vhub: toLocalYear(wRes.vhub, w.t0, tz, y),
-        wdir: toLocalYear(w.wdHi, w.t0, tz, y), poa: toLocalYear(pvRes.poa, w.t0, tz, y), tcell: toLocalYear(pvRes.tcell, w.t0, tz, y),
+        temp: toLocalYear(w.temp, w.t0, tz, y), wind100: toLocalYear(ww.wsHi, ww.t0, tz, y), vhub: toLocalYear(wRes.vhub, ww.t0, tz, y),
+        wdir: toLocalYear(ww.wdHi, ww.t0, tz, y), poa: toLocalYear(pvRes.poa, w.t0, tz, y), tcell: toLocalYear(pvRes.tcell, w.t0, tz, y),
         edc: toLocalYear(pvRes.edc, w.t0, tz, y)
       });
     }

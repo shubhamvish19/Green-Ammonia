@@ -55,11 +55,12 @@
     const lat = 23.83, lon = 79.44;
     return {
       v: 1,
-      site: { project: 'Green Ammonia — Hybrid RE', place: 'Damoh, Madhya Pradesh, India', lat, lon, elev: 420, tz: 5.5 },
+      site: { project: 'Green Ammonia — Hybrid RE', place: 'Damoh, Madhya Pradesh, India', lat, lon, elev: 420, tz: 5.5, windSep: false, wlat: lat, wlon: lon, welev: 420, wplace: '' },
       res: { source: 'openmeteo', y0: 2016, y1: 2025, basis: 'tmy', year: 2023, wGhi: 30, wDni: 20, wT: 20, wWind: 30 },
       pv: TRE.defaultPV(lat), wind: TRE.defaultWind(),
       prof: { srcSolar: 'sample', srcWind: 'sample', plevel: 'P50', pbasis: '1y', uncSolar: 4.0, uncWind: 8.0, pvsystKwp: 1000 },
       plant: TRE.defaultPlant(), fin: TRE.defaultFinance(), plantCase: 'Solar-BESS',
+      sizing: Object.assign({}, window.TRE.SIZING_DEF), sizingOpt: { sMax: 800, wMax: 400, bMax: 2000, steps: 11, crit: 'flat', withDemand: true, metric: 'flat' }, sizePins: [],
       explore: { x: 'Solar_Capacity_MWp', x0: 300, x1: 700, nx: 7, y: 'Electrolyzer_Design_MW', y0: 150, y1: 350, ny: 7, metric: 'lcoa' },
       cache: null, upload: null, page: 'site', theme: null
     };
@@ -239,7 +240,7 @@
     const ws = wb.addWorksheet('Efficiency', { views: [{ state: 'frozen', ySplit: 6 }] });
     ws.getCell('B1').value = template ? 'TEMPLATE — fill columns B (Solar) and C (Wind) with hourly output in % of installed capacity (kW per kWp x 100)' : (meta.source || 'HyProfile');
     ws.getCell('B1').font = { bold: true, color: { argb: 'FF5B4BD6' } };
-    ws.getCell('B2').value = template ? 'Hour-beginning, local standard time, 8760 rows, non-leap year. Values 0–100. Do not change rows 5–6 or the date column.' : `Site ${meta.place || ''} (${fmt(S.site.lat, 4)}, ${fmt(S.site.lon, 4)}) · UTC${S.site.tz >= 0 ? '+' : ''}${S.site.tz} · ${meta.basis || ''}`;
+    ws.getCell('B2').value = template ? 'Hour-beginning, local standard time, 8760 rows, non-leap year. Values 0–100. Do not change rows 5–6 or the date column.' : `Site ${meta.place || ''} (${fmt(S.site.lat, 4)}, ${fmt(S.site.lon, 4)})${S.site.windSep ? ` · Wind site (${fmt(S.site.wlat, 4)}, ${fmt(S.site.wlon, 4)})` : ''} · UTC${S.site.tz >= 0 ? '+' : ''}${S.site.tz} · ${meta.basis || ''}`;
     ws.getCell('B2').font = { italic: true, color: { argb: 'FF6E6A8A' } };
     ws.getRow(5).values = ['date', 'Solar Efficiency', 'Wind Efficiency', null, null, null, 'Month', 'Day', 'Hour'];
     ws.getRow(6).values = ['    ', '% kW/kWp', '% kW/kWp', null, null, null, 'MM', 'DD', 'HH'];
