@@ -1175,10 +1175,10 @@
       </ul>
       <h2>RE sizing check</h2>
       <ul>
-        <li><b>Hourly dispatch</b>: chronological 8760 h with BESS power = energy/duration, charge and discharge efficiency √RTE, minimum SOC and a cyclic warm-up year; auxiliary load served first, electrolysers up to rating, optional minimum turndown; NH₃ = E<sub>electrolyser</sub>·Availability/SEC·17/3.</li>
+        <li><b>Hourly dispatch</b>: chronological 8760 h with a BESS defined by usable energy (MWh) and power rating (MW, limit on hourly charge and discharge), charge and discharge efficiency √RTE, minimum SOC and a cyclic warm-up year; auxiliary load served first, electrolysers up to rating, optional minimum turndown; NH₃ = E<sub>electrolyser</sub>·Availability/SEC·17/3.</li>
         <li><b>Demand</b>: pro-rata by days (annual × days/365) or flat per month. <b>Flat-line hour</b>: supply to the plant ≥ the threshold share of total load; the requirement applies to the monthly average hours per day.</li>
-        <li><b>RE OPEX cost</b>: solar and wind tariffs on generation (take-or-pay) or on consumed energy, BESS tariff on discharged energy; reported in Lac/day, Lac/month, Lac/yr and Rs/t NH₃. Rs/kWh without curtailment = cost / energy used by the plant; Rs/kWh with curtailed energy = cost / total RE generated (including curtailed energy).</li>
-        <li><b>Optimiser</b>: exhaustive grid of solar × wind × BESS; the least-cost point satisfying the criterion (flat-line in all months with or without monthly demand, demand in all months, or annual demand) is selected.</li>
+        <li><b>RE OPEX cost</b>: solar and wind tariffs on generation (take-or-pay) or on consumed energy, BESS capacity charges on installed MWh (Lac/MWh·month) and MW (Lac/MW·month) plus an optional charge per kWh discharged; reported in Lac/day, Lac/month, Lac/yr and Rs/t NH₃. Rs/kWh without curtailment = cost / energy used by the plant; Rs/kWh with curtailed energy = cost / total RE generated (including curtailed energy).</li>
+        <li><b>Optimiser</b>: exhaustive grid of solar × wind × BESS energy (BESS power held at the slider value); the least-cost point satisfying the criterion (flat-line in all months with or without monthly demand, demand in all months, or annual demand) is selected.</li>
         <li><b>Separate wind site</b>: the wind farm uses its own weather series, elevation and air density; the typical-year month selection follows the solar site.</li>
       </ul>
       <h2>Solar PV model (PVsyst-type sequence)</h2>
@@ -1231,9 +1231,9 @@
       ${card('Drag & check', 'Move the sliders — every change re-runs the 8760 h dispatch', `
         ${sl('solar', 'Solar PV capacity', 'MWp', 0, 1200, 5)}
         ${sl('wind', 'Wind capacity', 'MW', 0, 800, 5)}
-        ${sl('bessMWh', 'BESS energy', 'MWh', 0, 3000, 10, 'Usable energy of the battery. Power rating = energy / duration.')}
-        <div class="grid g3" style="gap:10px">
-          ${U.field('sizing', ['bessH', 'BESS duration', 'h', { step: 0.5, min: 0.5, max: 12 }])}
+        ${sl('bessMWh', 'BESS energy', 'MWh', 0, 3000, 10, 'Usable energy capacity of the battery.')}
+        ${sl('bessMW', 'BESS power', 'MW', 0, 1000, 5, 'Maximum charge and discharge rate. Charging is limited to this value; surplus above it is curtailed.')}
+        <div class="grid g2" style="gap:10px">
           ${U.field('sizing', ['elecMW', 'Electrolyser load', 'MW', { step: 1, min: 1 }])}
           ${U.field('sizing', ['auxMW', 'NH₃ plant / auxiliary load', 'MW', { step: 0.5, min: 0, help: 'Constant load served first (ammonia loop, ASU, utilities).' }])}
         </div>
@@ -1250,7 +1250,9 @@
         ${section('RE tariffs', 'coin', 'sizing', [
           ['pSolar', 'Solar tariff', 'Rs/kWh', { step: 0.05, min: 0 }],
           ['pWind', 'Wind tariff', 'Rs/kWh', { step: 0.05, min: 0 }],
-          ['pBess', 'BESS tariff (on discharged energy)', 'Rs/kWh', { step: 0.05, min: 0 }],
+          ['pBessCap', 'BESS capacity charge (energy)', 'Lac/MWh·month', { step: 0.05, min: 0, help: 'Fixed monthly charge per MWh installed. Example: 2.2 Lac/MW/month for a 2-hour system ≈ 1.1 Lac/MWh/month.' }],
+          ['pBessMW', 'BESS capacity charge (power)', 'Lac/MW·month', { step: 0.05, min: 0, help: 'Optional fixed monthly charge per MW of power rating (PCS / grid connection).' }],
+          ['pBessE', 'BESS energy charge (on discharged energy)', 'Rs/kWh', { step: 0.05, min: 0, help: 'Optional variable charge per kWh discharged (O&M, cycling).' }],
           ['payBasis', 'Payment basis', '', { type: 'sel', options: [['gen', 'Take-or-pay on all generation'], ['used', 'Consumed energy only (curtailment free)']] }]], false)}
       `)}
       <div id="szVerdict"></div>
@@ -1262,7 +1264,7 @@
     </div>
     ${card('Annual energy balance', '', '<div class="chart short" id="chSzBal"></div>', '', 'mt')}
     ${card('Month-by-month check', 'Chronological hourly dispatch', '<div id="szTable" style="overflow:auto"></div>', `<button class="btn sm" id="szXls">${IC.dl}Excel</button>`, 'mt')}
-    ${card('Least-cost auto-sizing & feasibility map', 'Grid search of solar × wind × BESS; click a map cell to load that combination', `
+    ${card('Least-cost auto-sizing & feasibility map', 'Grid search of solar × wind × BESS MWh (BESS MW as set above); click a map cell to load that combination', `
       <div class="grid g4" style="align-items:end">
         ${U.field('sizingOpt', ['sMax', 'Solar up to', 'MWp', { step: 50, min: 50 }])}${U.field('sizingOpt', ['wMax', 'Wind up to', 'MW', { step: 25, min: 0 }])}
         ${U.field('sizingOpt', ['bMax', 'BESS up to', 'MWh', { step: 100, min: 0 }])}${U.field('sizingOpt', ['steps', 'Steps per axis', '', { step: 1, min: 4, max: 21 }])}
@@ -1298,6 +1300,7 @@
   function applyToPlant() {
     const z = SZ();
     Object.assign(S.plant, { Solar_Capacity_MWp: z.solar, Wind_Capacity_MWp: z.wind, BESS_Total_MWh: z.bessMWh, Electrolyzer_Design_MW: z.elecMW });
+    if (z.bessMWh > 0) S.plant.BESS_Charge_C_Max = +Math.min(4, z.bessMW / z.bessMWh).toFixed(3);
     S.plantCase = '__custom'; U.persist(); rendered.plant = false; rendered.econ = false; computePlant();
     toast('Solar, wind, BESS and electrolyser sizes applied to Plant Simulation.');
   }
@@ -1327,7 +1330,7 @@
     const z = SZ(), A = szRes.annual, c = szRes.cost, M = szRes.months;
     const fail = M.filter(m => !m.met), worst = M.reduce((a, b) => b.ratio < a.ratio ? b : a, M[0]);
     const ok = fail.length === 0, okA = A.ratio >= 0.9995;
-    v.innerHTML = card('Verdict', `${fmt(z.solar)} MWp solar · ${fmt(z.wind)} MW wind · ${fmt(z.bessMWh)} MWh / ${fmt(szRes.bessMW)} MW BESS`, `
+    v.innerHTML = card('Verdict', `${fmt(z.solar)} MWp solar · ${fmt(z.wind)} MW wind · ${fmt(z.bessMWh)} MWh / ${fmt(szRes.bessMW)} MW BESS${z.bessMWh > 0 && szRes.bessMW > 0 ? ` (${fmt(z.bessMWh / szRes.bessMW, 1)} h)` : ''}`, `
       <div class="szv ${ok ? 'ok' : okA ? 'mid' : 'bad'}"><b>${ok ? 'Demand met in all 12 months' : `${fail.length} of 12 months below demand`}</b><span>${ok ? `Lowest month ${MON_ALL[worst.m - 1]} at ${pct(worst.ratio)}` : `Short: ${fail.map(m => MON_ALL[m.m - 1]).join(', ')} · total gap ${fmt(A.shortfall)} t`}</span></div>
       <div class="kpis mt" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px">
         ${kpi('Annual NH₃ production', fmt(A.nh3), 't', `${pct(A.ratio)} of ${fmt(A.target)} t demand`, okA ? 'var(--ok)' : 'var(--curt)')}
@@ -1337,7 +1340,8 @@
         ${kpi('Electrolyser capacity factor', pct(A.elecCF), '', `${fmt(A.fullH)} h at full load · ${fmt(A.zeroH)} h idle`, 'var(--h2)')}
         ${kpi('Curtailment', pct(A.curtShare), '', `${fmt(A.curt / 1000, 1)} GWh/yr`, 'var(--curt)')}
         ${kpi('Flat-line hours', fmt(A.flatDay, 1), 'h/day', `≥ ${fmt(z.flatPct)} % load · worst month ${fmt(A.minFlatDay, 1)} h · ${A.flatMonths}/12 months ≥ ${fmt(z.flatHrs, 1)} h`, A.flatMonths === 12 ? 'var(--ok)' : 'var(--curt)')}
-        ${kpi('BESS cycles', fmt(A.cycles, 0), '/yr', `${fmt(A.dis / 1000, 1)} GWh/yr discharged · ${fmt(szRes.bessMW)} MW`, 'var(--bess)')}
+        ${kpi('BESS cost', fmt(c.rsBess / 1e5 / 365, 2), 'Lac/day', `${fmt(c.rsBess / 1e5, 0)} Lac/yr · ${fmt(c.bessRsPerKWh, 2)} Rs/kWh discharged · ${pct(c.rsYr > 0 ? c.rsBess / c.rsYr : 0)} of RE cost`, 'var(--bess)')}
+        ${kpi('BESS cycles', fmt(A.cycles, 0), '/yr', `${fmt(A.dis / 1000, 1)} GWh/yr discharged · charging at the ${fmt(szRes.bessMW)} MW limit ${fmt(A.chgCapH)} h/yr`, 'var(--bess)')}
       </div>
       ${ok ? '' : '<div id="szFix" class="small muted">Evaluating single-lever fixes…</div>'}
       <div class="row-flex mt" style="flex-wrap:wrap;gap:8px"><button class="btn gold" data-szact="plant">${IC.check}Apply to Plant Simulation</button></div>`);
@@ -1485,9 +1489,9 @@
     const wb = new ExcelJS.Workbook(), z = SZ(), A = szRes.annual, c = szRes.cost;
     const ws = wb.addWorksheet('Summary'); ws.columns = [{ width: 42 }, { width: 18 }, { width: 14 }];
     ws.addRow(['HyProfile — RE sizing check']).font = { bold: true, size: 14 }; ws.addRow([]);
-    const rows = [['Solar PV capacity', z.solar, 'MWp'], ['Wind capacity', z.wind, 'MW'], ['BESS energy', z.bessMWh, 'MWh'], ['BESS power', szRes.bessMW, 'MW'], ['BESS round-trip efficiency', z.rte, '%'], ['Electrolyser load', z.elecMW, 'MW'], ['NH₃ plant / auxiliary load', z.auxMW, 'MW'],
-      ['Specific consumption', z.sec, 'kWh/kg'], ['Availability', z.avail, '%'], ['Demand', z.target, 't/month'], ['Solar tariff', z.pSolar, 'Rs/kWh'], ['Wind tariff', z.pWind, 'Rs/kWh'], ['BESS tariff', z.pBess, 'Rs/kWh'], [],
-      ['Annual NH₃ production', Math.round(A.nh3), 't'], ['Annual demand', Math.round(A.target), 't'], ['Achievement', +(A.ratio * 100).toFixed(2), '%'], ['Months meeting demand', A.monthsMet, '/12'], ['RE OPEX cost', +c.lacDay.toFixed(3), 'Lac/day'], ['RE OPEX cost', +c.lacMonth.toFixed(1), 'Lac/month'], ['RE OPEX cost', +c.lacYr.toFixed(0), 'Lac/yr'], ['Flat-line threshold', z.flatPct, '% of load'], ['Flat-line hours, annual mean', +A.flatDay.toFixed(2), 'h/day'], ['Flat-line hours, worst month', +A.minFlatDay.toFixed(2), 'h/day'],
+    const rows = [['Solar PV capacity', z.solar, 'MWp'], ['Wind capacity', z.wind, 'MW'], ['BESS energy', z.bessMWh, 'MWh'], ['BESS power', szRes.bessMW, 'MW'], ['BESS duration (energy / power)', szRes.bessMW > 0 ? +(z.bessMWh / szRes.bessMW).toFixed(2) : 0, 'h'], ['BESS round-trip efficiency', z.rte, '%'], ['Electrolyser load', z.elecMW, 'MW'], ['NH₃ plant / auxiliary load', z.auxMW, 'MW'],
+      ['Specific consumption', z.sec, 'kWh/kg'], ['Availability', z.avail, '%'], ['Demand', z.target, 't/month'], ['Solar tariff', z.pSolar, 'Rs/kWh'], ['Wind tariff', z.pWind, 'Rs/kWh'], ['BESS capacity charge (energy)', z.pBessCap, 'Lac/MWh/month'], ['BESS capacity charge (power)', z.pBessMW, 'Lac/MW/month'], ['BESS energy charge', z.pBessE, 'Rs/kWh discharged'], [],
+      ['Annual NH₃ production', Math.round(A.nh3), 't'], ['Annual demand', Math.round(A.target), 't'], ['Achievement', +(A.ratio * 100).toFixed(2), '%'], ['Months meeting demand', A.monthsMet, '/12'], ['Solar cost', +(c.rsSolar / 1e5).toFixed(1), 'Lac/yr'], ['Wind cost', +(c.rsWind / 1e5).toFixed(1), 'Lac/yr'], ['BESS cost', +(c.rsBess / 1e5).toFixed(1), 'Lac/yr'], ['BESS cost per kWh discharged', +c.bessRsPerKWh.toFixed(3), 'Rs/kWh'], ['RE OPEX cost', +c.lacDay.toFixed(3), 'Lac/day'], ['RE OPEX cost', +c.lacMonth.toFixed(1), 'Lac/month'], ['RE OPEX cost', +c.lacYr.toFixed(0), 'Lac/yr'], ['Flat-line threshold', z.flatPct, '% of load'], ['Flat-line hours, annual mean', +A.flatDay.toFixed(2), 'h/day'], ['Flat-line hours, worst month', +A.minFlatDay.toFixed(2), 'h/day'],
       ['RE cost per kWh without curtailment (energy used)', +c.rsPerKWh.toFixed(3), 'Rs/kWh'], ['RE cost per kWh with curtailed energy (all RE generated)', +c.rsPerKWhGen.toFixed(3), 'Rs/kWh'], ['RE cost per tonne NH₃', Math.round(c.rsPerT), 'Rs/t'], ['Electrolyser capacity factor', +(A.elecCF * 100).toFixed(2), '%'], ['Curtailment', +(A.curtShare * 100).toFixed(2), '%'], ['BESS equivalent cycles', Math.round(A.cycles), '/yr']];
     rows.forEach(r => ws.addRow(r));
     const wm = wb.addWorksheet('Monthly');
