@@ -4874,7 +4874,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
         ${U.field('sizingOpt', ['bMax', 'BESS up to', 'MWh', { step: 100, min: 0 }])}${U.field('sizingOpt', ['steps', 'Steps per axis', '', { step: 1, min: 4, max: 21 }])}
         ${U.field('sizingOpt', ['crit', 'Criterion', '', { type: 'sel', options: [['flat', 'Flat-line ≥ requirement in all months'], ['months', 'Demand met in all 12 months'], ['annual', 'Annual demand met']] }])}
         ${U.field('sizingOpt', ['withDemand', 'Flat-line search also meets monthly NH₃ demand', '', { type: 'tog', full: true }])}
-        ${U.field('sizingOpt', ['metric', 'Map metric', '', { type: 'sel', options: [['flat', 'Flat-line h/day (worst month)'], ['met', 'Months meeting demand'], ['ratio', 'Annual achievement %'], ['lac', 'RE cost, Lac/day']] }])}
+        ${U.field('sizingOpt', ['metric', 'Map metric', '', { type: 'sel', options: [['flat', 'Flat-line h/day (worst month)'], ['met', 'Months meeting demand'], ['ratio', 'Annual achievement %'], ['lac', 'RE OPEX, Lac/day'], ['kwhU', 'Rs/kWh without curtailment'], ['kwhG', 'Rs/kWh with curtailed energy'], ['curt', 'Curtailment %']] }])}
         <div class="row-flex" style="grid-column:1/-1;flex-wrap:wrap;gap:8px"><button class="btn gold" id="szFlat">${IC.target}Optimise: flat-line ≥ ${fmt(SZ().flatHrs, 1)} h/day at least RE OPEX</button><button class="btn primary" id="szOpt">${IC.target}Find least-cost sizing</button><button class="btn" id="szMapBtn">${IC.grid}Map at current BESS</button></div>
       </div>
       <div class="grid mt" style="grid-template-columns:minmax(0,1fr) 400px"><div class="chart xtall" id="chSzMap"></div><div id="szBest" class="small muted">Run the search to rank feasible combinations.</div></div>`, '', 'mt')}
@@ -4885,6 +4885,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     $('#szFlat').onclick = () => { S.sizingOpt.crit = 'flat'; S.sizingOpt.metric = 'flat'; $$('#page-sizing [data-p^="sizingOpt."]').forEach(i => { const v = U.getPath(i.dataset.p); if (i.type === 'checkbox') i.checked = !!v; else i.value = v; }); U.persist(); runSzSearch(true, true); }; $('#szMapBtn').onclick = () => runSzSearch(false);
     $('#szPin').onclick = () => { if (!szRes) return; const A = szRes.annual, c = szRes.cost; S.sizePins.push({ name: `S${S.sizePins.length + 1}`, solar: SZ().solar, wind: SZ().wind, bess: SZ().bessMWh, nh3: A.nh3, ratio: A.ratio, met: A.monthsMet, lac: c.lacDay, kwhU: c.rsPerKWh, kwhG: c.rsPerKWhGen, lacM: c.lacMonth, lacY: c.lacYr, flat: A.minFlatDay, rsT: c.rsPerT, curt: A.curtShare, cf: A.elecCF }); U.persist(); drawPins(); };
     $('#szXls').onclick = exportSizing;
+    setTimeout(drawSzMap, 0);
     el.addEventListener('click', (e) => {
       const a = e.target.closest('[data-szact]'); if (!a) return;
       const act = a.dataset.szact, i = +a.dataset.i;
@@ -5026,6 +5027,41 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
       ${P.map((p, i) => `<tr><td><b>${esc(p.name)}</b>${p.met === 12 && p.lac === minLac ? ' <span class="badge gold">least cost</span>' : ''}</td><td class="n">${fmt(p.solar)}</td><td class="n">${fmt(p.wind)}</td><td class="n">${fmt(p.bess)}</td><td class="n">${fmt(p.nh3)}</td><td class="n">${pct(p.ratio)}</td><td class="n"><span class="badge ${p.met === 12 ? '' : 'red'}">${p.met}/12</span></td><td class="n">${fmt(p.flat, 1)}</td><td class="n">${fmt(p.lac, 2)}</td><td class="n">${fmt(p.lacM, 0)}</td><td class="n">${fmt(p.lacY, 0)}</td><td class="n">${fmt(p.kwhU, 2)}</td><td class="n">${fmt(p.kwhG, 2)}</td><td class="n">${fmt(p.rsT)}</td><td class="n">${pct(p.curt)}</td><td class="n">${pct(p.cf)}</td>
       <td><button class="btn sm" data-szact="load" data-i="${i}">Load</button> <button class="btn sm ghost" data-szact="del" data-i="${i}">✕</button></td></tr>`).join('')}</tbody></table></div>`;
   }
+  // metric → [label, unit, value(g), higher-is-better, feasible-only, fixed min, fixed max]
+  const SZ_METRICS = {
+    flat: ['Flat-line, worst month', 'h/day', g => g.flat, true, false, 0, 24],
+    met: ['Months meeting demand', 'of 12', g => g.met, true, false, 0, 12],
+    ratio: ['Annual achievement', '% of demand', g => g.ratio * 100, true, false, null, null],
+    lac: ['RE OPEX cost', 'Lac/day', g => g.lac, false, true, null, null],
+    kwhU: ['RE cost without curtailment', 'Rs/kWh', g => g.kwhU, false, true, null, null],
+    kwhG: ['RE cost with curtailed energy', 'Rs/kWh', g => g.kwhG, false, true, null, null],
+    curt: ['Curtailment', '% of generation', g => g.curt * 100, false, false, null, null]
+  };
+  let szMap = null;
+  function drawSzMap() {
+    if (!szMap || !$('#chSzMap')) return;
+    const { cell, sArr, wArr } = szMap, t = theme();
+    const [mName, unit, fn, hiGood, feasOnly, fMin, fMax] = SZ_METRICS[S.sizingOpt.metric] || SZ_METRICS.flat;
+    const dp = (v) => Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2;
+    const ok = [], bad = [];
+    sArr.forEach((sv, i) => wArr.forEach((wv, j) => {
+      const g = cell.get(sv + '|' + wv), v = fn(g);
+      if (feasOnly && !g.ok) bad.push({ value: [i, j, 0], g });
+      else ok.push({ value: [i, j, isFinite(v) ? +v.toFixed(dp(v)) : 0], g });
+    }));
+    const vs = ok.map(d => d.value[2]);
+    const lo = fMin != null ? fMin : (vs.length ? Math.min(...vs) : 0), hi = fMax != null ? fMax : (vs.length ? Math.max(...vs) : 1);
+    const ramp = ['#FF8A7A', '#FFC3A8', '#FFF2CC', '#C6EEDF', '#4CC3A0'];
+    const tip = (p) => { const g = p.data.g; return `Solar ${fmt(g.s)} MWp · Wind ${fmt(g.w)} MW · BESS ${fmt(g.b)} MWh<br><b>${mName}: ${feasOnly && !g.ok ? 'criterion not met' : fmt(fn(g), dp(fn(g))) + ' ' + unit}</b><br>Flat-line ${fmt(g.flat, 1)} h/day worst month (${fmt(g.flatAvg, 1)} avg) · months met ${g.met}/12 · annual ${pct(g.ratio)}<br>${fmt(g.lac, 2)} Lac/day · ${fmt(g.kwhU, 2)} / ${fmt(g.kwhG, 2)} Rs/kWh (w/o / with curtailment) · curtailed ${pct(g.curt)}${g.ok ? '<br><b>meets criterion</b>' : ''}`; };
+    const lab = { show: sArr.length * wArr.length <= 144, fontSize: 9, color: '#3B3757' };
+    chart('chSzMap', baseOpt({ tooltip: { trigger: 'item', formatter: tip },
+      grid: { left: 64, right: 110, top: 28, bottom: 50 }, xAxis: { type: 'category', data: sArr, name: 'Solar MWp', nameLocation: 'middle', nameGap: 30 }, yAxis: { type: 'category', data: wArr, name: 'Wind MW', nameLocation: 'middle', nameGap: 46 },
+      visualMap: { seriesIndex: 0, min: lo, max: hi === lo ? lo + 1 : hi, calculable: true, right: 4, top: 'center', formatter: (v) => `${fmt(v, dp(v))} ${unit}`, textStyle: { color: t.text, fontSize: 10 }, inRange: { color: hiGood ? ramp : ramp.slice().reverse() } },
+      series: [
+        { name: mName, type: 'heatmap', data: ok, label: Object.assign({ formatter: (p) => String(p.value[2]) }, lab), itemStyle: { borderColor: t.surface, borderWidth: 1.5, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: t.textMain, borderWidth: 2 } } },
+        { name: 'Criterion not met', type: 'heatmap', data: bad, label: Object.assign({ formatter: () => '·' }, lab), itemStyle: { color: t.grid, opacity: .35, borderColor: t.surface, borderWidth: 1.5, borderRadius: 3 } }] }));
+    const ch = echarts.getInstanceByDom($('#chSzMap')); ch.off('click'); ch.on('click', (p) => { const g = p.data && p.data.g; if (g) { applySz(g.s, g.w, g.b); toast(`Loaded ${fmt(g.s)} MWp solar · ${fmt(g.w)} MW wind · ${fmt(g.b)} MWh BESS`); } });
+  }
   async function runSzSearch(full, flatBtn) {
     if (!R.profile) return toast('Load an RE profile first.');
     const O = S.sizingOpt, n = Math.max(4, Math.min(21, Math.round(O.steps)));
@@ -5042,16 +5078,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     // map: per (s, w) best over BESS options
     const cell = new Map();
     for (const g of all) { const key = g.s + '|' + g.w, c = cell.get(key); const better = !c || (g.ok && !c.ok) || (g.ok === c.ok && (g.ok ? g.lac < c.lac : (O.crit === 'flat' ? g.flat > c.flat : g.ratio > c.ratio))); if (better) cell.set(key, g); }
-    const met = O.metric, t = theme();
-    const val = (g) => met === 'flat' ? +g.flat.toFixed(1) : met === 'met' ? g.met : met === 'ratio' ? +(g.ratio * 100).toFixed(1) : (g.ok ? +g.lac.toFixed(1) : null);
-    const data = []; sArr.forEach((s, i) => wArr.forEach((w, j) => { const g = cell.get(s + '|' + w); data.push({ value: [i, j, val(g)], g }); }));
-    const vs = data.map(d => d.value[2]).filter(v => v != null);
-    chart('chSzMap', baseOpt({ tooltip: { trigger: 'item', formatter: (p) => { const g = p.data.g; return `Solar ${fmt(g.s)} MWp · Wind ${fmt(g.w)} MW · BESS ${fmt(g.b)} MWh<br>Flat-line ${fmt(g.flat, 1)} h/day worst month (${fmt(g.flatAvg, 1)} avg)<br>Months met ${g.met}/12 · annual ${pct(g.ratio)}<br>${fmt(g.lac, 2)} Lac/day · ${fmt(g.kwhU, 2)} / ${fmt(g.kwhG, 2)} Rs/kWh (w/o / with curtailment) · curtailed ${pct(g.curt)}${g.ok ? '<br><b>meets criterion</b>' : ''}`; } },
-      grid: { left: 64, right: 84, top: 16, bottom: 50 }, xAxis: { type: 'category', data: sArr, name: 'Solar MWp', nameLocation: 'middle', nameGap: 30 }, yAxis: { type: 'category', data: wArr, name: 'Wind MW', nameLocation: 'middle', nameGap: 46 },
-      visualMap: { min: vs.length ? Math.min(...vs) : 0, max: vs.length ? Math.max(...vs) : 1, calculable: true, right: 4, top: 'center', textStyle: { color: t.text }, inRange: { color: met === 'lac' ? ['#7FDDBF', '#C6EEDF', '#FFF2CC', '#FFC3A8', '#FF8A7A'] : ['#FF8A7A', '#FFC3A8', '#FFF2CC', '#C6EEDF', '#4CC3A0'] } },
-      series: [{ type: 'heatmap', data, label: { show: sArr.length * wArr.length <= 144, fontSize: 9, color: '#3B3757', formatter: (p) => p.value[2] == null ? '·' : String(p.value[2]) }, itemStyle: { borderColor: t.surface, borderWidth: 1.5, borderRadius: 3 },
-        emphasis: { itemStyle: { borderColor: t.textMain, borderWidth: 2 } } }] }));
-    const ch = echarts.getInstanceByDom($('#chSzMap')); ch.off('click'); ch.on('click', (p) => { const g = p.data && p.data.g; if (g) { applySz(g.s, g.w, g.b); toast(`Loaded ${fmt(g.s)} MWp solar · ${fmt(g.w)} MW wind · ${fmt(g.b)} MWh BESS`); } });
+    szMap = { cell, sArr, wArr };
+    drawSzMap();
     szTop = okC.slice(0, 6);
     const bst = szTop[0];
     const bestCard = bst ? `<div class="kpi" style="--accent:var(--gold)"><div class="l">${O.crit === 'flat' ? `Least RE OPEX with flat-line ≥ ${fmt(SZ().flatHrs, 1)} h/day${O.withDemand ? ' + monthly demand' : ''}` : 'Least RE OPEX meeting the criterion'}</div><div class="v">${fmt(bst.lac, 2)}<small>Lac/day</small></div><div class="s">${fmt(bst.lacM, 0)} Lac/month · ${fmt(bst.lacY, 0)} Lac/yr<br>${fmt(bst.kwhU, 2)} Rs/kWh without curtailment · ${fmt(bst.kwhG, 2)} Rs/kWh with curtailed energy<br>${fmt(bst.s)} MWp solar · ${fmt(bst.w)} MW wind · ${fmt(bst.b)} MWh BESS<br>Flat-line ${fmt(bst.flat, 1)} h/day in the worst month · NH₃ ${pct(bst.ratio)} of demand</div></div>` : '';
@@ -5119,6 +5147,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
       if (ev === 'change' || ev === 'input') { if (S.plantCase !== '__custom' && TRE.PLANT_CASES[S.plantCase] && key in TRE.PLANT_CASES[S.plantCase]) { S.plantCase = '__custom'; const cs = $('#caseSel'); if (cs) cs.value = '__custom'; } }
       schedule(2);
     } else if (root === 'fin') schedule(3);
+    else if (root === 'sizingOpt') { if (key === 'metric') drawSzMap(); }
     else if (root === 'sizing') { clearTimeout(szDeb); szDeb = setTimeout(() => { sizingRun(); updateSizing(); }, ev === 'input' ? 60 : 0); }
   });
 
