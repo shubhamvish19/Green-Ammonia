@@ -1,12 +1,8 @@
 /* =====================================================================
  *  HyProfile — RE sizing engine (solar + wind + BESS vs flat plant load)
- *  Two methods:
- *   1. Workbook average-day method (per month, replicates the "Sizing"
- *      sheet: hourly mean efficiency → surplus × RTE into an unlimited
- *      daily BESS → shortfall filled pro-rata).
- *   2. Chronological 8760 h dispatch with a finite BESS (power, energy,
- *      RTE split √η / √η, minimum SOC, cyclic warm-up), electrolyser
- *      minimum turndown and auxiliary-load priority.
+ *  Chronological 8760 h dispatch with a finite BESS (power, energy,
+ *  RTE split √η / √η, minimum SOC, cyclic warm-up), electrolyser
+ *  minimum turndown and auxiliary-load priority.
  * ===================================================================== */
 (function (TRE) {
   'use strict';
@@ -23,47 +19,9 @@
     target: 5000, basis: 'days',                  // t NH3/month; 'days' (60 kt·d/365) | 'flat'
     pSolar: 2.0, pWind: 3.5, pBess: 2.5,          // Rs/kWh
     payBasis: 'gen',                              // 'gen' take-or-pay on generation | 'used' consumed only
-    wbCap: true,
-    flatPct: 95, flatHrs: 20,                     // flat-line: supply ≥ flatPct % of load for ≥ flatHrs h/day                                  // cap workbook BESS factor at 1 (improvement)
+    flatPct: 95, flatHrs: 20,                     // flat-line: supply ≥ flatPct % of load for ≥ flatHrs h/day
     month: 5, method: 'hourly'
   };
-
-  /* ---- workbook average-day method for one month --------------------- */
-  function avgDayMonth(cfg, sMean, wMean, m) {
-    const load = cfg.elecMW + cfg.auxMW, rte = cfg.rte / 100, av = cfg.avail / 100;
-    const C = [], D = [], F = [], G = [], H = [], I = [], J = [];
-    let sF = 0, sDef = 0;
-    for (let h = 0; h < 24; h++) {
-      C[h] = cfg.solar / 100 * sMean[h]; D[h] = cfg.wind / 100 * wMean[h];
-      const E = C[h] + D[h];
-      F[h] = E > load ? (E - load) * rte : 0; G[h] = Math.min(load, E);
-      sF += F[h]; sDef += load - G[h];
-    }
-    let f = sDef > 0 ? sF / sDef : 0;
-    const fRaw = f; if (cfg.wbCap) f = Math.min(1, f);
-    let sum = { C: 0, D: 0, F: 0, G: 0, H: 0, I: 0, J: 0 };
-    for (let h = 0; h < 24; h++) {
-      H[h] = (load - G[h]) * f; I[h] = G[h] + H[h];
-      J[h] = Math.max(0, Math.min(cfg.elecMW, I[h] - cfg.auxMW)) * av / cfg.sec * NH3_PER_H2;
-      sum.C += C[h]; sum.D += D[h]; sum.F += F[h]; sum.G += G[h]; sum.H += H[h]; sum.I += I[h]; sum.J += J[h];
-    }
-    const needDay = cfg.target * 3 / 17 * cfg.sec / 30 / av;          // MWh/day to electrolysers (workbook I89)
-    const ratio = (sum.I - 24 * cfg.auxMW) / needDay;                  // workbook C89
-    const prod30 = sum.J * 30;                                         // workbook E89 (30-day month)
-    const lacDay = (sum.C * cfg.pSolar + sum.D * cfg.pWind + sum.F * cfg.pBess) * 1000 / 1e5;   // workbook C122
-    return { m, C, D, F, G, H, I, J, sum, f, fRaw, ratio, prod30, prodDays: sum.J * MD[m - 1], lacDay, needDay,
-      stored: sum.F, unused: Math.max(0, sum.F - sum.H) };
-  }
-  function monthlyMeans(solar, wind) {
-    const s = Array.from({ length: 12 }, () => new Float64Array(24)), w = Array.from({ length: 12 }, () => new Float64Array(24)), n = Array.from({ length: 12 }, () => new Float64Array(24));
-    for (let i = 0; i < 8760; i++) { const m = CAL.month[i] - 1, h = CAL.hour[i]; s[m][h] += solar[i]; w[m][h] += wind[i]; n[m][h]++; }
-    for (let m = 0; m < 12; m++) for (let h = 0; h < 24; h++) { s[m][h] /= n[m][h] || 1; w[m][h] /= n[m][h] || 1; }
-    return { s, w };
-  }
-  function runWorkbook(cfg, solar, wind, means) {
-    const mm = means || monthlyMeans(solar, wind);
-    return Array.from({ length: 12 }, (_, k) => avgDayMonth(cfg, mm.s[k], mm.w[k], k + 1));
-  }
 
   /* ---- chronological hourly dispatch --------------------------------- */
   function targetOf(cfg, m) { return cfg.basis === 'flat' ? cfg.target : cfg.target * 12 * MD[m] / 365; }
@@ -111,6 +69,9 @@
     }
     const months = M.map((o, k) => {
       const tgt = targetOf(cfg, k);
+      const gen = o.solar + o.wind, cs = gen > 0 ? o.curt / gen : 0, f = cfg.payBasis === 'gen' ? 1 : 1 - cs;
+      const rs = (o.solar * f * cfg.pSolar + o.wind * f * cfg.pWind + o.dis * cfg.pBess) * 1000;
+      Object.assign(o, { rs, lac: rs / 1e5, rsKWhUsed: (o.aux + o.elec) > 0 ? rs / ((o.aux + o.elec) * 1000) : NaN, rsKWhGen: gen > 0 ? rs / (gen * 1000) : NaN });
       return Object.assign(o, { m: k + 1, days: MD[k], target: tgt, ratio: tgt > 0 ? o.nh3 / tgt : 0, met: o.nh3 >= tgt * 0.9995,
         flatDay: o.flatH / MD[k], gen: o.solar + o.wind, gap: Math.max(0, tgt - o.nh3), elecCF: o.elec / (el * o.h || 1) });
     });
@@ -145,7 +106,8 @@
     A.shortfall = d.months.reduce((s, o) => s + o.gap, 0);
     const cost = costOf(cfg, { solar: A.solar, wind: A.wind, dis: A.dis, curtShare: A.curtShare });
     cost.rsPerT = A.nh3 > 0 ? cost.rsYr / A.nh3 : NaN;                   // Rs / t NH3 (RE only)
-    cost.rsPerKWh = A.used > 0 ? cost.rsYr / (A.used * 1000) : NaN;      // delivered Rs/kWh
+    cost.rsPerKWh = A.used > 0 ? cost.rsYr / (A.used * 1000) : NaN;      // Rs/kWh without curtailment (energy used by the plant)
+    cost.rsPerKWhGen = A.gen > 0 ? cost.rsYr / (A.gen * 1000) : NaN;     // Rs/kWh with curtailed energy (all RE generated)
     cost.rsPerKgH2 = A.h2 > 0 ? cost.rsYr / (A.h2 * 1000) : NaN;
     const out = { cfg, months: d.months, annual: A, cost, bessMW: d.pB };
     if (opts.detail) {
@@ -170,8 +132,6 @@
       for (let i = 0; i < 8760; i++) { const m = CAL.month[i] - 1, h = CAL.hour[i]; acc[m][h] += d.D.elec[i]; cnt[m][h]++; }
       for (let m = 0; m < 12; m++) for (let h = 0; h < 24; h++) heat.push([h, m, +(100 * acc[m][h] / (cnt[m][h] || 1) / cfg.elecMW).toFixed(1)]);
       out.heat = heat;
-      out.wb = runWorkbook(cfg, solar, wind);
-      out.wbBessNeed = Math.max(...out.wb.map(x => x.stored / (cfg.rte / 100)));   // MWh/day energy into BESS (pre-RTE) — largest month
     }
     return out;
   }
@@ -186,12 +146,12 @@
     for (const b of bArr) for (const s of sArr) for (const w of wArr) {
       const r = runSizing(Object.assign({}, cfg, { solar: s, wind: w, bessMWh: b }), solar, wind);
       n++;
-      const cell = { s, w, b, ok: ok(r), lac: r.cost.lacDay, ratio: r.annual.ratio, met: r.annual.monthsMet, flat: r.annual.minFlatDay, flatAvg: r.annual.flatDay, lacM: r.cost.lacMonth, lacY: r.cost.lacYr, curt: r.annual.curtShare, rsT: r.cost.rsPerT };
+      const cell = { s, w, b, ok: ok(r), lac: r.cost.lacDay, ratio: r.annual.ratio, met: r.annual.monthsMet, kwhU: r.cost.rsPerKWh, kwhG: r.cost.rsPerKWhGen, flat: r.annual.minFlatDay, flatAvg: r.annual.flatDay, lacM: r.cost.lacMonth, lacY: r.cost.lacYr, curt: r.annual.curtShare, rsT: r.cost.rsPerT };
       grid.push(cell);
       if (cell.ok && (!best || cell.lac < best.lac)) best = cell;
     }
     return { best, grid, n };
   }
 
-  Object.assign(TRE, { SIZING_DEF, runSizing, optimiseSizing, runWorkbookSizing: runWorkbook, sizingMonthlyMeans: monthlyMeans });
+  Object.assign(TRE, { SIZING_DEF, runSizing, optimiseSizing });
 })(window.TRE);
