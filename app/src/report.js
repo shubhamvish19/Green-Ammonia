@@ -50,7 +50,7 @@
     const now = new Date();
     const meta = {
       title: o.title || S.site.project || 'Green hydrogen / ammonia project', author: o.author, client: o.client,
-      place: S.site.place, lat: S.site.lat, lon: S.site.lon, elev: S.site.elev, tz: S.site.tz,
+      place: S.site.place, lat: S.site.lat, lon: S.site.lon, elev: S.site.elev, tz: S.site.tz, wsep: !!S.site.windSep, wlat: S.site.wlat, wlon: S.site.wlon, welev: S.site.welev,
       date: now, stamp: now.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
       id: 'HYP-' + now.toISOString().slice(0, 10).replace(/-/g, '') + '-' + Math.abs(hash(JSON.stringify(S.plant) + JSON.stringify(S.fin) + solarY + windY)).toString(36).slice(0, 5).toUpperCase(),
       caseName: S.plantCase === '__custom' ? 'Custom' : S.plantCase
@@ -268,6 +268,7 @@
       return v;
     };
     const site = [['Project name', S.site.project, ''], ['Location', S.site.place, ''], ['Latitude', S.site.lat, '°'], ['Longitude', S.site.lon, '°'], ['Elevation', S.site.elev, 'm'], ['UTC offset', S.site.tz, 'h']];
+    if (S.site.windSep) site.push(['Wind site', S.site.wplace || 'Separate location', ''], ['Wind site latitude', S.site.wlat, '°'], ['Wind site longitude', S.site.wlon, '°'], ['Wind site elevation', S.site.welev, 'm']);
     site.forEach(x => rows.push({ sec: 'Site', group: 'Site', label: x[0], value: x[1], unit: x[2], key: 'site' }));
     const res = [['Weather dataset', R.weather ? R.weather.source : (S.cache ? S.cache.dataset : S.res.source), ''], ['Years analysed', `${S.res.y0}–${S.res.y1}`, ''], ['Profile construction', S.res.basis === 'tmy' ? 'Typical year (Sandia TMY)' : 'Single year ' + S.res.year, ''],
       ['Solar profile source', S.prof.srcSolar, ''], ['Wind profile source', S.prof.srcWind, ''], ['Exceedance level', S.prof.plevel + ' (' + (S.prof.pbasis === '10y' ? '10-year' : '1-year') + ')', ''], ['Solar uncertainty', S.prof.uncSolar, '%'], ['Wind uncertainty', S.prof.uncWind, '%']];
@@ -383,7 +384,7 @@
     const tl = doc.splitTextToSize(tx(meta.title), CW - 60); tl.slice(0, 3).forEach((l, i) => text(l, M, 81 + i * 10));
     let yy = 81 + Math.min(3, tl.length) * 10 + 2;
     font('normal', 11); col(C.muted); text(TYPES[D.T].sub, M, yy); yy += 14;
-    const metaRows = [['Site', `${meta.place || '—'}`], ['Coordinates', `${fmt(meta.lat, 4)}°, ${fmt(meta.lon, 4)}°  ·  ${fmt(meta.elev, 0)} m  ·  UTC${meta.tz >= 0 ? '+' : ''}${meta.tz}`],
+    const metaRows = [['Site', `${meta.place || '—'}`], ['Coordinates', `${fmt(meta.lat, 4)}°, ${fmt(meta.lon, 4)}°  ·  ${fmt(meta.elev, 0)} m  ·  UTC${meta.tz >= 0 ? '+' : ''}${meta.tz}`], ...(meta.wsep ? [['Wind site', `${fmt(meta.wlat, 4)}°, ${fmt(meta.wlon, 4)}°  ·  ${fmt(meta.welev, 0)} m`]] : []),
       ['Configuration case', meta.caseName], ['Profile', `Solar: ${D.resource.srcSolar}  ·  Wind: ${D.resource.srcWind}  ·  ${D.resource.plevel}`]];
     if (meta.client) metaRows.push(['Prepared for', meta.client]);
     if (meta.author) metaRows.push(['Prepared by', meta.author]);
@@ -604,7 +605,7 @@
     s.columns = [{ width: 34 }, { width: 16 }, { width: 11 }, { width: 46 }, { width: 3 }, { width: 14 }];
     titleBlock(s, `${meta.title} — HyProfile ${TYPES[D.T].name.toLowerCase()}`, sub, 6);
     let ri = 4;
-    const info = [['Site', meta.place], ['Coordinates', `${fmt(meta.lat, 4)}°, ${fmt(meta.lon, 4)}°`], ['Elevation / UTC offset', `${fmt(meta.elev, 0)} m / UTC${meta.tz >= 0 ? '+' : ''}${meta.tz}`], ['Configuration case', meta.caseName],
+    const info = [['Site', meta.place], ['Coordinates', `${fmt(meta.lat, 4)}°, ${fmt(meta.lon, 4)}°`], ...(meta.wsep ? [['Wind site coordinates', `${fmt(meta.wlat, 4)}°, ${fmt(meta.wlon, 4)}° · ${fmt(meta.welev, 0)} m`]] : []), ['Elevation / UTC offset', `${fmt(meta.elev, 0)} m / UTC${meta.tz >= 0 ? '+' : ''}${meta.tz}`], ['Configuration case', meta.caseName],
       ['Solar profile', D.resource.srcSolar], ['Wind profile', D.resource.srcWind], ['Exceedance level', `${D.resource.plevel} (${D.resource.pbasis})`]];
     if (meta.client) info.push(['Prepared for', meta.client]); if (meta.author) info.push(['Prepared by', meta.author]);
     info.unshift(['Report type', TYPES[D.T].name]);

@@ -16,6 +16,7 @@
     { id: 'profile', title: 'RE Profile & Export', icon: 'wave', crumb: 'Step 4 of 6', c: '#4CC3A0', cs: '#E3F7F0', h: ['#DFF6EE', '#EEEBFF'], hc: '#2FA582', desc: 'Combine sources, choose the exceedance level and exchange the model-ready 8760 h efficiency workbook.' },
     { id: 'plant', title: 'Plant Simulation', icon: 'plant', crumb: 'Step 5 of 6', c: '#EF86AE', cs: '#FDEAF2', h: ['#FDE6F0', '#EEEBFF'], hc: '#D9638F', desc: 'Hourly busbar dispatch of the electrolyser fleet, batteries, hydrogen buffer, ammonia loop, product tank and offtake.' },
     { id: 'econ', title: 'Economics', icon: 'coin', crumb: 'Step 6 of 6', c: '#F4C35E', cs: '#FFF7E3', h: ['#FFF4D6', '#FFE9DD'], hc: '#C9932A', desc: 'Screening CAPEX, OPEX, levelised cost of ammonia and hydrogen, project and equity returns.' },
+    { id: 'sizing', title: 'RE Sizing Check', icon: 'target', crumb: 'Decision support', c: '#4CC3A0', cs: '#E3F7F0', h: ['#DFF6EE', '#FFF1E2'], hc: '#2FA582', desc: 'Drag-and-check sizing of solar, wind and BESS against a flat electrolyser and ammonia-plant load: month-by-month demand check, workbook method replica, least-cost search.' },
     { id: 'explore', title: 'Sizing Explorer', icon: 'grid', crumb: 'Optimisation', c: '#7C9CF5', cs: '#E8EEFF', h: ['#E4EBFF', '#F1E8FF'], hc: '#5B7BE0', desc: 'Two-parameter sizing maps and tornado sensitivity — every cell is a full hourly simulation with economics.' },
     { id: 'docs', title: 'Methodology', icon: 'book', crumb: 'Reference', c: '#A3ACC7', cs: '#EEF0F6', h: ['#EEF0F6', '#EEEBFF'], hc: '#6E7899', desc: 'Models, data sources, conventions and file formats used throughout the studio.' }
   ];
@@ -31,8 +32,9 @@
   function computeRE() {
     if (!R.weather) { R.re = null; return; }
     const t0 = performance.now();
+    if (S.site.windSep && !R.weatherW) { R.re = null; return; }
     R.re = TRE.processResource(R.weather, S.pv, S.wind, {
-      tz: S.site.tz, basis: S.res.basis, year: S.res.year,
+      windWeather: S.site.windSep ? R.weatherW : null, tz: S.site.tz, basis: S.res.basis, year: S.res.year,
       weights: { ghi: S.res.wGhi / 100, dni: S.res.wDni / 100, tmean: S.res.wT / 200, tmax: S.res.wT / 400, tmin: S.res.wT / 400, wind: S.res.wWind / 100 }
     });
     R.re.ms = performance.now() - t0;
@@ -59,12 +61,13 @@
       return new Array(8760).fill(0);
     };
     let solar = pick(S.prof.srcSolar, 'solar'), wind = pick(S.prof.srcWind, 'wind');
-    if (!solar && !wind) { R.profile = null; return; }
+    if (!solar && !wind) { R.profile = null; szRes = null; return; }
     solar = solar || new Array(8760).fill(0); wind = wind || new Array(8760).fill(0);
     const fs = plevelFactor('solar'), fw = plevelFactor('wind');
     if (fs !== 1) for (let i = 0; i < 8760; i++) solar[i] *= fs;
     if (fw !== 1) for (let i = 0; i < 8760; i++) wind[i] *= fw;
     R.profile = { solar, wind, fs, fw };
+    szRes = null;
   }
   function computePlant() {
     if (!R.profile) { R.plant = null; R.fin = null; return; }
@@ -140,7 +143,7 @@
     const id = S.page; if (UPDATE[id]) UPDATE[id]();
   }
   function chrome() {
-    const cs = $('#chipSite'); cs.className = 'chip ok'; cs.lastElementChild.textContent = `${fmt(S.site.lat, 3)}°, ${fmt(S.site.lon, 3)}° · UTC${S.site.tz >= 0 ? '+' : ''}${S.site.tz}`;
+    const cs = $('#chipSite'); cs.className = 'chip ok'; cs.lastElementChild.textContent = `${S.site.windSep ? 'PV ' : ''}${fmt(S.site.lat, 3)}°, ${fmt(S.site.lon, 3)}°${S.site.windSep ? ` · Wind ${fmt(S.site.wlat, 3)}°, ${fmt(S.site.wlon, 3)}°` : ''} · UTC${S.site.tz >= 0 ? '+' : ''}${S.site.tz}`;
     const cd = $('#chipData');
     if (R.weather) { cd.className = 'chip ok'; cd.lastElementChild.textContent = `${R.weather.source.split(' (')[0].split(',')[0]} ${R.weather.years[0]}–${R.weather.years[1]}`; }
     else if (S.prof.srcSolar === 'upload' || S.prof.srcWind === 'upload') { cd.className = S.upload ? 'chip ok' : 'chip warn'; cd.lastElementChild.textContent = S.upload ? 'Uploaded profile' : 'Upload pending'; }
@@ -154,7 +157,23 @@
   /* =================================================================
    *  PAGE 1 — SITE & RESOURCE
    * ================================================================= */
-  let map, marker, tileStreet, tileSat;
+  let map, marker, wmarker, wline, mapTarget = 'pv', tileStreet, tileSat;
+  const WW = () => (S.site.windSep && R.weatherW) || R.weather;   // weather used by the wind farm
+  function haversine(a, b, c, d) { const r = Math.PI / 180, x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); }
+  function siteLink() {
+    if (!S.site.windSep) return;
+    wline && wline.setLatLngs([[S.site.lat, S.site.lon], [S.site.wlat, S.site.wlon]]);
+    const el = $('#siteDist'); if (el) el.textContent = `Solar ↔ wind distance ${fmt(haversine(S.site.lat, S.site.lon, S.site.wlat, S.site.wlon), 1)} km`;
+  }
+  function setWindSite(lat, lon, keepPlace) {
+    S.site.wlat = +lat.toFixed(5); S.site.wlon = +(((lon + 540) % 360) - 180).toFixed(5);
+    if (!keepPlace) S.site.wplace = `Wind site ${S.site.wlat.toFixed(3)}°, ${S.site.wlon.toFixed(3)}°`;
+    U.persist();
+    $$('#page-site [data-p^="site.w"]').forEach(i => { i.value = U.getPath(i.dataset.p); });
+    wmarker && wmarker.setLatLng([S.site.wlat, S.site.wlon]); siteLink();
+    if (R.weather) { R.weather = null; R.weatherW = null; R.re = null; toast('Wind site moved — fetch the resource data again.'); }
+    rendered.wind = false; chrome(); updateSite();
+  }
   function renderSite() {
     const el = $('#page-site');
     const tiles = [
@@ -165,7 +184,7 @@
     ];
     el.innerHTML = `
     <div class="hero">
-      ${card('Project location', 'Click the map, drag the marker or search a place', `<div id="map"></div>`, `<div class="seg" id="mapLayer"><button data-l="street" class="on">Map</button><button data-l="sat">Satellite</button></div>`)}
+      ${card('Project location', S.site.windSep ? 'Choose which plant the map click moves, or drag either marker' : 'Click the map, drag the marker or search a place', `<div id="map"></div>${S.site.windSep ? `<div class="row-flex mt small"><span class="seg" id="mapTarget"><button data-t="pv" class="on">${IC.sun}Move solar site</button><button data-t="wind">${IC.wind}Move wind site</button></span><span class="muted" id="siteDist"></span></div>` : ''}`, `<div class="seg" id="mapLayer"><button data-l="street" class="on">Map</button><button data-l="sat">Satellite</button></div>`)}
       ${card('Site definition', '', `
         <div class="search mb"><div class="inp">${IC.search.replace('<svg', '<svg style="width:16px;height:16px;margin-left:10px;color:var(--faint)"')}<input id="geoQ" placeholder="Search city, district or landmark…" autocomplete="off"></div><div class="results" id="geoRes"></div></div>
         <div class="sec" style="border:0;margin:0"><div class="body" style="padding:0">
@@ -175,6 +194,12 @@
           ${U.field('site', ['lon', 'Longitude', '°', { step: 0.0001, min: -180, max: 180, help: 'Decimal degrees, east positive' }])}
           ${U.field('site', ['elev', 'Elevation', 'm', { step: 1, help: 'Auto-filled from the ERA5 / NASA digital elevation model; used for air density.' }])}
           ${U.field('site', ['tz', 'UTC offset (standard time)', 'h', { step: 0.25, min: -12, max: 14, help: 'All profiles are written hour-beginning in local standard time (no daylight saving). India = +5.5.' }])}
+          ${U.field('site', ['windSep', 'Wind farm at a separate location', '', { type: 'tog', full: true, help: 'Solar PV uses the coordinates above; the wind farm uses its own coordinates, weather download, air density and shear. Both profiles stay on the same local-time axis.' }])}
+          ${S.site.windSep ? `
+          ${U.field('site', ['wplace', 'Wind site name', '', { type: 'text', full: true }])}
+          ${U.field('site', ['wlat', 'Wind site latitude', '°', { step: 0.0001, min: -60, max: 70 }])}
+          ${U.field('site', ['wlon', 'Wind site longitude', '°', { step: 0.0001, min: -180, max: 180 }])}
+          ${U.field('site', ['welev', 'Wind site elevation', 'm', { step: 1, help: 'Auto-filled from the weather dataset; drives air density at the wind farm.' }])}` : ''}
         </div></div>
         <div class="note mt"><b>Coordinates drive everything downstream:</b> solar geometry, weather download, air density and the local-time alignment of the 8760 profile used by the plant simulation.</div>
       `)}
@@ -186,6 +211,7 @@
     <div id="siteRes" class="mt"></div>`;
     // map
     if (window.L) {
+      if (map) { try { map.remove(); } catch (e) { /* stale container */ } }
       map = L.map('map', { zoomControl: true, attributionControl: true }).setView([S.site.lat, S.site.lon], 6);
       tileStreet = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap contributors © CARTO' }).addTo(map);
       let tileErr = 0;
@@ -197,9 +223,21 @@
       tileSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' });
       marker = L.marker([S.site.lat, S.site.lon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map);
       marker.on('dragend', () => { const p = marker.getLatLng(); setSite(p.lat, p.lng); });
-      map.on('click', (e) => setSite(e.latlng.lat, e.latlng.lng));
+      wmarker = null; wline = null;
+      if (S.site.windSep) {
+        marker.bindTooltip('Solar PV', { permanent: true, direction: 'top', offset: [0, -10], className: 'maptip' });
+        wmarker = L.marker([S.site.wlat, S.site.wlon], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin w"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map);
+        wmarker.bindTooltip('Wind', { permanent: true, direction: 'top', offset: [0, -10], className: 'maptip' });
+        wmarker.on('dragend', () => { const p = wmarker.getLatLng(); setWindSite(p.lat, p.lng); });
+        wline = L.polyline([[S.site.lat, S.site.lon], [S.site.wlat, S.site.wlon]], { color: '#7C6CF2', weight: 2, dashArray: '6 6', opacity: .8 }).addTo(map);
+        try { map.fitBounds(wline.getBounds().pad(0.6), { maxZoom: 9 }); } catch (e) { /* identical points */ }
+      }
+      map.on('click', (e) => { if (S.site.windSep && mapTarget === 'wind') setWindSite(e.latlng.lat, e.latlng.lng); else setSite(e.latlng.lat, e.latlng.lng); });
       setTimeout(() => map.invalidateSize(), 200);
     } else $('#map').innerHTML = emptyState('Map unavailable', 'Leaflet could not load. Enter coordinates manually.');
+    const mt = $('#mapTarget');
+    if (mt) mt.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; mapTarget = b.dataset.t; $$('#mapTarget button').forEach(x => x.classList.toggle('on', x === b)); });
+    mapTarget = 'pv'; siteLink();
     $('#mapLayer').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b || !map) return;
       $$('#mapLayer button').forEach(x => x.classList.toggle('on', x === b));
@@ -230,8 +268,8 @@
     const def = TRE.defaultPV(S.site.lat); if (S.pv.mounting === 'fixed') { S.pv.tilt = def.tilt; S.pv.azimuth = def.azimuth; }
     U.persist();
     $$('#page-site [data-p^="site."]').forEach(i => { i.value = U.getPath(i.dataset.p); });
-    marker && marker.setLatLng([S.site.lat, S.site.lon]);
-    if (R.weather) { R.weather = null; R.re = null; toast('Site moved — fetch the resource data again for the new location.'); }
+    marker && marker.setLatLng([S.site.lat, S.site.lon]); siteLink();
+    if (R.weather) { R.weather = null; R.weatherW = null; R.re = null; toast('Site moved — fetch the resource data again for the new location.'); }
     rendered.pv = false; chrome(); updateSite();
   }
   function srcPanel() {
@@ -304,14 +342,22 @@
       w.years = [y0, y1];
       if (w.elev != null && isFinite(w.elev)) S.site.elev = Math.round(w.elev);
       w.elev = S.site.elev;
-      R.weather = w;
+      R.weather = w; R.weatherW = null;
+      if (S.site.windSep) {
+        busy(true, 'Downloading wind-site data…', 0.5, `${S.site.wlat.toFixed(4)}, ${S.site.wlon.toFixed(4)} · ${y0}–${y1}`);
+        const ww = await fn(S.site.wlat, S.site.wlon, y0, y1, (f, m) => busy(true, null, 0.5 + 0.38 * f, 'Wind site · ' + m), fetchCtl.signal);
+        ww.years = [y0, y1];
+        if (ww.elev != null && isFinite(ww.elev)) S.site.welev = Math.round(ww.elev);
+        ww.elev = S.site.welev;
+        R.weatherW = ww;
+      }
       if (S.res.basis === 'single' && (S.res.year < y0 || S.res.year > y1)) S.res.year = y1;
       busy(true, 'Running PV and wind yield models…', 0.9, `${w.n.toLocaleString()} hourly records`);
       await new Promise(r => setTimeout(r, 30));
       S.prof.srcSolar = 'model'; S.prof.srcWind = 'model';
       recomputeAll(); busy(false);
       toast(`Resource processed: ${w.n.toLocaleString()} hours in ${fmt(R.re.ms, 0)} ms`);
-      $$('#page-site [data-p="site.elev"]').forEach(i => i.value = S.site.elev);
+      $$('#page-site [data-p="site.elev"]').forEach(i => i.value = S.site.elev); $$('#page-site [data-p="site.welev"]').forEach(i => i.value = S.site.welev);
       rendered.pv = rendered.wind = false; refresh();
     } catch (err) {
       busy(false);
@@ -326,7 +372,7 @@
         `<div class="card">${emptyState('No meteorological data loaded yet', 'Pick a source above and fetch, upload an hourly efficiency file, or start from the sample project.')}</div>`;
       return;
     }
-    const pr = R.re.prof, w = R.weather;
+    const pr = R.re.prof, w = WW();
     const ghi = sum(pr.ghi) / 1000, dni = sum(pr.dni) / 1000, dhi = sum(pr.dhi) / 1000;
     const vref = mean(TRE.toLocalYear(w.wsHi, w.t0, S.site.tz, w.years[1]));
     const wb = TRE.weibullFit(pr.vhub);
@@ -611,7 +657,7 @@
     const wr = R.re.wRes, prof = R.re.prof.wind, aep = sum(prof), vh = R.re.prof.vhub;
     const wb = TRE.weibullFit(vh);
     const ex = TRE.exceedance(R.re.annual.map(a => a.wind), aep, S.prof.uncWind);
-    const L = wr.loss, ny = R.weather.n / 8766;
+    const L = wr.loss, ny = WW().n / 8766;
     const grossAEP = L.grossIdeal / ny;
     out.innerHTML = `
     <div class="kpis">
@@ -650,7 +696,7 @@
     yieldYears('chWy', R.re.annual.map(a => [a.year, a.wind]), t.wind, aep);
   }
   function windProfileSvg(wr, vh) {
-    const href = R.weather.hHi || 100, hub = S.wind.hub;
+    const href = WW().hHi || 100, hub = S.wind.hub;
     const alpha = S.wind.shearMode === 'fixed' ? S.wind.alphaFixed : wr.shear.mean;
     const vref = mean(vh) / Math.pow(hub / href, alpha);
     return TRE_SCENE.windProfile(vref, alpha, hub, wr.curve.D || 140, href);
@@ -1127,6 +1173,15 @@
         <li><b>Typical meteorological year:</b> Sandia method — for each calendar month the candidate year with the lowest weighted Finkelstein–Schafer statistic (daily GHI, DNI, mean/max/min temperature and hub-height wind) is selected. The same year is used for solar and wind in a month, preserving their co-variability for dispatch.</li>
         <li><b>Exceedance:</b> Pxx = P50 · (1 − z·√(σ<sub>IAV</sub>² + σ<sub>unc</sub>²)); σ<sub>IAV</sub> from the per-year yields of the downloaded period, σ<sub>unc</sub> user-defined (resource + model). The 10-year value uses σ<sub>IAV</sub>/√10.</li>
       </ul>
+      <h2>RE sizing check</h2>
+      <ul>
+        <li><b>Workbook method</b> (per month, average day): P<sub>s</sub> = MWp·η<sub>s</sub>(h)/100, P<sub>w</sub> = MW·η<sub>w</sub>(h)/100; surplus above the load × RTE is stored; the shortfall is filled pro-rata with factor k = ΣStored / Σ(Load − Direct), optionally capped at 1. Ratio = (ΣSupply − 24·P<sub>aux</sub>) / (Demand·3/17·SEC/30/Availability); production = Σ(Supply − P<sub>aux</sub>)·Availability/SEC·17/3·30; cost = (ΣP<sub>s</sub>·T<sub>s</sub> + ΣP<sub>w</sub>·T<sub>w</sub> + ΣStored·T<sub>BESS</sub>)·1000/10<sup>5</sup> Lac/day.</li>
+        <li><b>Hourly dispatch</b>: chronological 8760 h with BESS power = energy/duration, charge and discharge efficiency √RTE, minimum SOC and a cyclic warm-up year; auxiliary load served first, electrolysers up to rating, optional minimum turndown; NH₃ = E<sub>electrolyser</sub>·Availability/SEC·17/3.</li>
+        <li><b>Demand</b>: pro-rata by days (annual × days/365) or flat per month. <b>Flat-line hour</b>: supply to the plant ≥ the threshold share of total load; the requirement applies to the monthly average hours per day.</li>
+        <li><b>RE OPEX cost</b>: solar and wind tariffs on generation (take-or-pay) or on consumed energy, BESS tariff on discharged energy; reported in Lac/day, Lac/month, Lac/yr and Rs/t NH₃.</li>
+        <li><b>Optimiser</b>: exhaustive grid of solar × wind × BESS; the least-cost point satisfying the criterion (flat-line in all months with or without monthly demand, demand in all months, or annual demand) is selected.</li>
+        <li><b>Separate wind site</b>: the wind farm uses its own weather series, elevation and air density; the typical-year month selection follows the solar site.</li>
+      </ul>
       <h2>Solar PV model (PVsyst-type sequence)</h2>
       <ul>
         <li>Solar geometry: NOAA algorithm; Kasten–Young air mass; beam closure DNI = (GHI − DHI)/cos Z.</li>
@@ -1162,8 +1217,278 @@
     </div></div>`;
   }
 
-  const RENDER = { site: renderSite, pv: renderPV, wind: renderWind, profile: renderProfile, plant: renderPlant, econ: renderEcon, explore: renderExplore, docs: renderDocs };
-  const UPDATE = { site: updateSite, pv: updatePV, wind: updateWind, profile: updateProfile, plant: updatePlant, econ: updateEcon, explore: updateExplore };
+  /* =================================================================
+   *  RE SIZING — drag & check (solar + wind + BESS vs flat plant load)
+   * ================================================================= */
+  const SZ = () => S.sizing;
+  let szRes = null, szDeb = 0, szMonth = 0, szView = 'hourly', szFixT = 0;
+  const MON_ALL = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function sizingRun() { if (!R.profile) { szRes = null; return; } szRes = TRE.runSizing(SZ(), R.profile.solar, R.profile.wind, { detail: true }); }
+  function renderSizing() {
+    const el = $('#page-sizing');
+    const sl = (k, l, u, min, max, step, help) => U.field('sizing', [k, l, u, { range: true, min, max, step, help }]);
+    el.innerHTML = `
+    <div class="hero">
+      ${card('Drag & check', 'Move the sliders — every change re-runs the 8760 h dispatch and the workbook method', `
+        ${sl('solar', 'Solar PV capacity', 'MWp', 0, 1200, 5)}
+        ${sl('wind', 'Wind capacity', 'MW', 0, 800, 5)}
+        ${sl('bessMWh', 'BESS energy', 'MWh', 0, 3000, 10, 'Usable energy of the battery. Power rating = energy / duration.')}
+        <div class="grid g3" style="gap:10px">
+          ${U.field('sizing', ['bessH', 'BESS duration', 'h', { step: 0.5, min: 0.5, max: 12 }])}
+          ${U.field('sizing', ['elecMW', 'Electrolyser load', 'MW', { step: 1, min: 1 }])}
+          ${U.field('sizing', ['auxMW', 'NH₃ plant / auxiliary load', 'MW', { step: 0.5, min: 0, help: 'Constant load served first (ammonia loop, ASU, utilities).' }])}
+        </div>
+        ${section('Plant, target & BESS', 'flask', 'sizing', [
+          ['sec', 'Electrolyser specific consumption', 'kWh/kg', { step: 0.5, min: 30 }],
+          ['avail', 'Plant availability', '%', { step: 1, min: 50, max: 100 }],
+          ['target', 'NH₃ demand', 't/month', { step: 50, min: 0, help: '5 000 t/month = 60 ktpa.' }],
+          ['basis', 'Monthly demand basis', '', { type: 'sel', options: [['days', 'Pro-rata by days (annual ÷ 365 × days)'], ['flat', 'Flat per month']] }],
+          ['elecMin', 'Electrolyser minimum turndown', '% of rating', { step: 1, min: 0, max: 60, help: 'Below this loading the electrolyser trips; the power is curtailed and BESS is not discharged for it.' }],
+          ['rte', 'BESS round-trip efficiency', '%', { step: 0.5, min: 50, max: 100 }],
+          ['socMin', 'BESS minimum SOC', '%', { step: 1, min: 0, max: 50 }],
+          ['flatPct', 'Flat-line threshold', '% of plant load', { step: 1, min: 50, max: 100, help: 'An hour counts as flat-line when the supply to electrolysers + NH₃ plant reaches this share of the total load.' }],
+          ['flatHrs', 'Flat-line requirement', 'h/day', { step: 0.5, min: 1, max: 24, help: 'Average flat-line hours per day that every month must reach (typically 18–20 h).' }]], false)}
+        ${section('RE tariffs', 'coin', 'sizing', [
+          ['pSolar', 'Solar tariff', 'Rs/kWh', { step: 0.05, min: 0 }],
+          ['pWind', 'Wind tariff', 'Rs/kWh', { step: 0.05, min: 0 }],
+          ['pBess', 'BESS tariff (on discharged energy)', 'Rs/kWh', { step: 0.05, min: 0 }],
+          ['payBasis', 'Payment basis', '', { type: 'sel', options: [['gen', 'Take-or-pay on all generation'], ['used', 'Consumed energy only (curtailment free)']] }],
+          ['wbCap', 'Workbook method: cap BESS recovery at 100 %', '', { type: 'tog', full: true, help: 'The workbook fills the shortfall pro-rata with the stored energy; when storage exceeds the shortfall the original formula over-supplies. The cap limits it to the shortfall.' }]], false)}
+      `)}
+      <div id="szVerdict"></div>
+    </div>
+    ${card('Monthly NH₃ production vs demand', 'Hourly chronological dispatch (bars) and workbook average-day method (markers); red = demand not met', '<div class="chart tall" id="chSzMonth"></div>', '<span class="seg" id="szYr"><button data-v="t" class="on">t NH₃</button><button data-v="r">% of demand</button></span>', 'mt')}
+    <div class="grid g2 mt">
+      ${card('Average day — generation, BESS and plant use', '', `<div class="row-flex mb" style="flex-wrap:wrap;gap:6px"><span class="seg" id="szMon">${['Year', ...MON_ALL].map((m, i) => `<button data-m="${i}" class="${i === szMonth ? 'on' : ''}">${m}</button>`).join('')}</span></div><div class="chart tall" id="chSzDay"></div>`, `<span class="seg" id="szView"><button data-v="hourly" class="${szView === 'hourly' ? 'on' : ''}">Hourly dispatch</button><button data-v="wb" class="${szView === 'wb' ? 'on' : ''}">Workbook method</button></span>`)}
+      ${card('Electrolyser loading — month × hour', 'Average loading, % of rating', '<div class="chart tall" id="chSzHeat"></div>')}
+    </div>
+    ${card('Annual energy balance', '', '<div class="chart short" id="chSzBal"></div>', '', 'mt')}
+    ${card('Month-by-month check', 'Workbook average-day method vs chronological hourly dispatch', '<div id="szTable" style="overflow:auto"></div>', `<button class="btn sm" id="szXls">${IC.dl}Excel</button>`, 'mt')}
+    ${card('Least-cost auto-sizing & feasibility map', 'Grid search of solar × wind × BESS; click a map cell to load that combination', `
+      <div class="grid g4" style="align-items:end">
+        ${U.field('sizingOpt', ['sMax', 'Solar up to', 'MWp', { step: 50, min: 50 }])}${U.field('sizingOpt', ['wMax', 'Wind up to', 'MW', { step: 25, min: 0 }])}
+        ${U.field('sizingOpt', ['bMax', 'BESS up to', 'MWh', { step: 100, min: 0 }])}${U.field('sizingOpt', ['steps', 'Steps per axis', '', { step: 1, min: 4, max: 21 }])}
+        ${U.field('sizingOpt', ['crit', 'Criterion', '', { type: 'sel', options: [['flat', 'Flat-line ≥ requirement in all months'], ['months', 'Demand met in all 12 months'], ['annual', 'Annual demand met']] }])}
+        ${U.field('sizingOpt', ['withDemand', 'Flat-line search also meets monthly NH₃ demand', '', { type: 'tog', full: true }])}
+        ${U.field('sizingOpt', ['metric', 'Map metric', '', { type: 'sel', options: [['flat', 'Flat-line h/day (worst month)'], ['met', 'Months meeting demand'], ['ratio', 'Annual achievement %'], ['lac', 'RE cost, Lac/day']] }])}
+        <div class="row-flex" style="grid-column:1/-1;flex-wrap:wrap;gap:8px"><button class="btn gold" id="szFlat">${IC.target}Optimise: flat-line ≥ ${fmt(SZ().flatHrs, 1)} h/day at least RE OPEX</button><button class="btn primary" id="szOpt">${IC.target}Find least-cost sizing</button><button class="btn" id="szMapBtn">${IC.grid}Map at current BESS</button></div>
+      </div>
+      <div class="grid mt" style="grid-template-columns:minmax(0,1fr) 400px"><div class="chart xtall" id="chSzMap"></div><div id="szBest" class="small muted">Run the search to rank feasible combinations.</div></div>`, '', 'mt')}
+    ${card('Pinned scenarios', 'Compare alternatives side by side', '<div id="szPins"></div>', `<button class="btn sm" id="szPin">${IC.check}Pin current</button>`, 'mt')}`;
+    $('#szMon').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; szMonth = +b.dataset.m; $$('#szMon button').forEach(x => x.classList.toggle('on', x === b)); drawSzDay(); });
+    $('#szView').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; szView = b.dataset.v; $$('#szView button').forEach(x => x.classList.toggle('on', x === b)); drawSzDay(); });
+    $('#szYr').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $$('#szYr button').forEach(x => x.classList.toggle('on', x === b)); drawSzMonth(); });
+    $('#szOpt').onclick = () => runSzSearch(true);
+    $('#szFlat').onclick = () => { S.sizingOpt.crit = 'flat'; S.sizingOpt.metric = 'flat'; $$('#page-sizing [data-p^="sizingOpt."]').forEach(i => { const v = U.getPath(i.dataset.p); if (i.type === 'checkbox') i.checked = !!v; else i.value = v; }); U.persist(); runSzSearch(true, true); }; $('#szMapBtn').onclick = () => runSzSearch(false);
+    $('#szPin').onclick = () => { if (!szRes) return; const A = szRes.annual, c = szRes.cost; S.sizePins.push({ name: `S${S.sizePins.length + 1}`, solar: SZ().solar, wind: SZ().wind, bess: SZ().bessMWh, nh3: A.nh3, ratio: A.ratio, met: A.monthsMet, lac: c.lacDay, lacM: c.lacMonth, lacY: c.lacYr, flat: A.minFlatDay, rsT: c.rsPerT, curt: A.curtShare, cf: A.elecCF }); U.persist(); drawPins(); };
+    $('#szXls').onclick = exportSizing;
+    el.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-szact]'); if (!a) return;
+      const act = a.dataset.szact, i = +a.dataset.i;
+      if (act === 'load') { const p = S.sizePins[i]; applySz(p.solar, p.wind, p.bess); }
+      if (act === 'del') { S.sizePins.splice(i, 1); U.persist(); drawPins(); }
+      if (act === 'fix') { const f = szFix[i]; if (f) applySz(f.s, f.w, f.b); }
+      if (act === 'best') { const g = szTop[i]; if (g) applySz(g.s, g.w, g.b); }
+      if (act === 'plant') applyToPlant();
+    });
+  }
+  function applySz(s, w, b) {
+    Object.assign(SZ(), { solar: +(+s).toFixed(1), wind: +(+w).toFixed(1), bessMWh: +(+b).toFixed(0) }); U.persist();
+    $$('#page-sizing [data-p^="sizing."]').forEach(i => { const v = U.getPath(i.dataset.p); if (i.type === 'checkbox') i.checked = !!v; else i.value = v; });
+    sizingRun(); updateSizing();
+  }
+  function applyToPlant() {
+    const z = SZ();
+    Object.assign(S.plant, { Solar_Capacity_MWp: z.solar, Wind_Capacity_MWp: z.wind, BESS_Total_MWh: z.bessMWh, Electrolyzer_Design_MW: z.elecMW });
+    S.plantCase = '__custom'; U.persist(); rendered.plant = false; rendered.econ = false; computePlant();
+    toast('Solar, wind, BESS and electrolyser sizes applied to Plant Simulation.');
+  }
+  let szFix = [], szTop = [];
+  function fixOptions() {
+    // smallest single-lever addition that meets demand in all months
+    const z = SZ(), base = Object.assign({}, z);
+    const ok = (c) => TRE.runSizing(c, R.profile.solar, R.profile.wind).annual.monthsMet === 12;
+    const solve = (k, hi) => {
+      if (!ok(Object.assign({}, base, { [k]: hi }))) return null;
+      let lo = z[k]; for (let it = 0; it < 14; it++) { const mid = (lo + hi) / 2; if (ok(Object.assign({}, base, { [k]: mid }))) hi = mid; else lo = mid; }
+      const step = k === 'bessMWh' ? 10 : 5; return Math.ceil(hi / step) * step;
+    };
+    const out = [];
+    const s = solve('solar', Math.max(z.solar * 4, 1500)); out.push(s == null ? null : { k: 'Solar', v: s, d: s - z.solar, u: 'MWp', s, w: z.wind, b: z.bessMWh });
+    const w = solve('wind', Math.max(z.wind * 4, 1000)); out.push(w == null ? null : { k: 'Wind', v: w, d: w - z.wind, u: 'MW', s: z.solar, w, b: z.bessMWh });
+    const b = solve('bessMWh', Math.max(z.bessMWh * 6, 6000)); out.push(b == null ? null : { k: 'BESS', v: b, d: b - z.bessMWh, u: 'MWh', s: z.solar, w: z.wind, b });
+    szFix = out.map(o => { if (!o) return null; const r = TRE.runSizing(Object.assign({}, base, { solar: o.s, wind: o.w, bessMWh: o.b }), R.profile.solar, R.profile.wind); return Object.assign(o, { lac: r.cost.lacDay, curt: r.annual.curtShare }); });
+    const el = $('#szFix'); if (!el) return;
+    el.innerHTML = `<table class="t"><thead><tr><th>Single lever to meet all months</th><th class="n">New size</th><th class="n">Lac/day</th><th class="n">Curtail.</th><th></th></tr></thead><tbody>${['Solar', 'Wind', 'BESS'].map((k, i) => { const f = szFix[i]; return f ? `<tr><td>${k} +${fmt(f.d)} ${f.u}</td><td class="n">${fmt(f.v)} ${f.u}</td><td class="n">${fmt(f.lac, 1)}</td><td class="n">${pct(f.curt)}</td><td><button class="btn sm" data-szact="fix" data-i="${i}">Load</button></td></tr>` : `<tr><td>${k}</td><td class="n" colspan="3"><span class="badge red">not reachable</span></td><td></td></tr>`; }).join('')}</tbody></table>`;
+  }
+  function updateSizing() {
+    if (!rendered.sizing) return;
+    const v = $('#szVerdict');
+    if (!R.profile) { v.innerHTML = card('Verdict', '', emptyState('No RE profile', 'Fetch resource data, upload an efficiency workbook or load the sample profile on Site & Resource.')); return; }
+    if (!szRes) sizingRun();
+    const z = SZ(), A = szRes.annual, c = szRes.cost, M = szRes.months;
+    const fail = M.filter(m => !m.met), worst = M.reduce((a, b) => b.ratio < a.ratio ? b : a, M[0]);
+    const ok = fail.length === 0, okA = A.ratio >= 0.9995;
+    v.innerHTML = card('Verdict', `${fmt(z.solar)} MWp solar · ${fmt(z.wind)} MW wind · ${fmt(z.bessMWh)} MWh / ${fmt(szRes.bessMW)} MW BESS`, `
+      <div class="szv ${ok ? 'ok' : okA ? 'mid' : 'bad'}"><b>${ok ? 'Demand met in all 12 months' : `${fail.length} of 12 months below demand`}</b><span>${ok ? `Lowest month ${MON_ALL[worst.m - 1]} at ${pct(worst.ratio)}` : `Short: ${fail.map(m => MON_ALL[m.m - 1]).join(', ')} · total gap ${fmt(A.shortfall)} t`}</span></div>
+      <div class="kpis mt" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px">
+        ${kpi('Annual NH₃ production', fmt(A.nh3), 't', `${pct(A.ratio)} of ${fmt(A.target)} t demand`, okA ? 'var(--ok)' : 'var(--curt)')}
+        ${kpi('RE OPEX cost', fmt(c.lacDay, 2), 'Lac/day', `${fmt(c.lacMonth, 0)} Lac/month · ${fmt(c.lacYr, 0)} Lac/yr · ${fmt(c.rsPerKWh, 2)} Rs/kWh used`, 'var(--gold)')}
+        ${kpi('RE cost per tonne NH₃', fmt(c.rsPerT), 'Rs/t', `${fmt(c.rsPerKgH2, 0)} Rs/kg H₂`, 'var(--nh3)')}
+        ${kpi('Electrolyser capacity factor', pct(A.elecCF), '', `${fmt(A.fullH)} h at full load · ${fmt(A.zeroH)} h idle`, 'var(--h2)')}
+        ${kpi('Curtailment', pct(A.curtShare), '', `${fmt(A.curt / 1000, 1)} GWh/yr`, 'var(--curt)')}
+        ${kpi('Flat-line hours', fmt(A.flatDay, 1), 'h/day', `≥ ${fmt(z.flatPct)} % load · worst month ${fmt(A.minFlatDay, 1)} h · ${A.flatMonths}/12 months ≥ ${fmt(z.flatHrs, 1)} h`, A.flatMonths === 12 ? 'var(--ok)' : 'var(--curt)')}
+        ${kpi('BESS cycles', fmt(A.cycles, 0), '/yr', `Workbook-implied daily storage ${fmt(szRes.wbBessNeed)} MWh`, 'var(--bess)')}
+      </div>
+      ${ok ? '' : '<div id="szFix" class="small muted">Evaluating single-lever fixes…</div>'}
+      <div class="row-flex mt" style="flex-wrap:wrap;gap:8px"><button class="btn gold" data-szact="plant">${IC.check}Apply to Plant Simulation</button></div>`);
+    clearTimeout(szFixT); if (!ok) szFixT = setTimeout(fixOptions, 350);
+    const fb = $('#szFlat'); if (fb) fb.lastChild.textContent = `Optimise: flat-line ≥ ${fmt(z.flatHrs, 1)} h/day at least RE OPEX`;
+    drawSzMonth(); drawSzDay(); drawSzHeat(); drawSzBal(); drawSzTable(); drawPins();
+  }
+  function drawSzMonth() {
+    if (!szRes) return;
+    const t = theme(), M = szRes.months, wb = szRes.wb, asPct = $('#szYr .on') && $('#szYr .on').dataset.v === 'r';
+    const cats = [...MON_ALL, 'Year ÷ 12'], A = szRes.annual;
+    const bars = M.map(m => ({ value: asPct ? +(m.ratio * 100).toFixed(1) : Math.round(m.nh3), itemStyle: { color: m.met ? t.h2 : t.curt, borderRadius: [6, 6, 0, 0] } }));
+    bars.push({ value: asPct ? +(A.ratio * 100).toFixed(1) : Math.round(A.nh3 / 12), itemStyle: { color: A.ratio >= 0.9995 ? t.nh3 : t.curt, borderRadius: [6, 6, 0, 0], decal: { symbol: 'rect', dashArrayX: [1, 0], dashArrayY: [3, 3], rotation: -0.6, color: 'rgba(255,255,255,.35)' } } });
+    const tgt = M.map(m => asPct ? 100 : Math.round(m.target)); tgt.push(asPct ? 100 : Math.round(A.target / 12));
+    const wbv = wb.map(x => asPct ? +(x.ratio * 100).toFixed(1) : Math.round(x.prod30)); wbv.push(asPct ? +(wb.reduce((s, x) => s + x.ratio, 0) / 12 * 100).toFixed(1) : Math.round(wb.reduce((s, x) => s + x.prod30, 0) / 12));
+    chart('chSzMonth', baseOpt({ legend: { top: 2, textStyle: { color: t.text } }, grid: { left: 60, right: 20, top: 40, bottom: 30 },
+      xAxis: { type: 'category', data: cats }, yAxis: { type: 'value', name: asPct ? '% of demand' : 't NH₃/month', min: (v) => asPct ? Math.max(0, Math.floor(v.min / 10) * 10 - 10) : 0 },
+      tooltip: { trigger: 'axis', formatter: (ps) => { const i = ps[0].dataIndex, m = M[i]; const head = `<b>${cats[i]}</b><br>`; return head + ps.map(p => `${p.marker}${p.seriesName}: ${fmt(p.value, asPct ? 1 : 0)}${asPct ? ' %' : ' t'}`).join('<br>') + (m ? `<br>${m.met ? '✔ demand met' : `✘ short by ${fmt(m.gap)} t`}` : ''); } },
+      series: [
+        { name: 'Hourly dispatch', type: 'bar', data: bars, barMaxWidth: 34, label: { show: true, position: 'top', fontSize: 10, color: t.text, formatter: (p) => asPct ? fmt(p.value, 0) + '%' : fmt(p.value / 1000, 2) + 'k' } },
+        { name: 'Workbook method', type: 'line', data: wbv, symbol: 'diamond', symbolSize: 10, lineStyle: { width: 0 }, itemStyle: { color: t.gold } },
+        { name: 'Demand', type: 'line', step: 'middle', data: tgt, symbol: 'none', lineStyle: { color: t.textMain, type: 'dashed', width: 1.6 } }] }));
+  }
+  function drawSzDay() {
+    if (!szRes) return;
+    const t = theme(), hrs = [...Array(24).keys()].map(h => String(h).padStart(2, '0'));
+    let s, w, toB, fromB, plant, curt, soc = null, title;
+    const r1 = (a) => Array.from(a, x => +x.toFixed(2));
+    if (szView === 'wb') {
+      const list = szMonth ? [szRes.wb[szMonth - 1]] : szRes.wb, n = list.length;
+      const av = (k) => [...Array(24).keys()].map(h => list.reduce((a, x) => a + x[k][h], 0) / n);
+      s = av('C'); w = av('D'); toB = av('F').map(x => -x); fromB = av('H'); plant = av('I'); curt = null;
+      title = szMonth ? `Workbook factor ${fmt(list[0].fRaw, 3)}${list[0].fRaw > 1 && SZ().wbCap ? ' (capped at 1)' : ''}` : '';
+    } else {
+      const p = szRes.avgDay(szMonth || 0);
+      s = p.solar; w = p.wind; toB = Array.from(p.chg, x => -x); fromB = p.dis; plant = Array.from(p.elec, (x, h) => x + p.aux[h]); curt = p.curt; soc = Array.from(p.soc, x => x * 100); title = '';
+    }
+    const load = SZ().elecMW + SZ().auxMW;
+    chart('chSzDay', baseOpt({ grid: { left: 52, right: soc ? 46 : 20, top: 72, bottom: 30 }, title: title ? { text: title, right: 10, top: 22, textStyle: { fontSize: 10, color: t.text, fontWeight: 500 } } : undefined,
+      xAxis: { type: 'category', data: hrs, name: 'hour' }, yAxis: [{ type: 'value', name: 'MW' }, ...(soc ? [{ type: 'value', name: 'SOC %', max: 100, min: 0, splitLine: { show: false } }] : [])],
+      series: [
+        { name: 'Solar', type: 'line', stack: 'g', areaStyle: { opacity: .55 }, symbol: 'none', smooth: true, data: r1(s), itemStyle: { color: t.solar }, lineStyle: { width: 1 } },
+        { name: 'Wind', type: 'line', stack: 'g', areaStyle: { opacity: .55 }, symbol: 'none', smooth: true, data: r1(w), itemStyle: { color: t.wind }, lineStyle: { width: 1 } },
+        { name: 'From BESS', type: 'bar', stack: 'b', data: r1(fromB), itemStyle: { color: t.bess }, barMaxWidth: 14 },
+        { name: 'Into BESS', type: 'bar', stack: 'b', data: r1(toB), itemStyle: { color: t.bess, opacity: .45 }, barMaxWidth: 14 },
+        { name: 'Used by plant', type: 'line', data: r1(plant), symbol: 'circle', symbolSize: 4, itemStyle: { color: t.nh3 }, lineStyle: { width: 2.5 }, markLine: { silent: true, symbol: 'none', data: [{ yAxis: load, label: { formatter: `Load ${fmt(load)} MW` } }, { yAxis: +(load * SZ().flatPct / 100).toFixed(1), label: { formatter: `Flat-line ${fmt(SZ().flatPct)} %`, position: 'insideEndBottom' }, lineStyle: { color: t.h2, type: 'dashed' } }], label: { color: t.text, fontSize: 10 }, lineStyle: { color: t.textMain, type: 'dotted' } } },
+        ...(curt ? [{ name: 'Curtailed', type: 'line', data: r1(curt), symbol: 'none', lineStyle: { type: 'dashed', color: t.curt }, itemStyle: { color: t.curt } }] : []),
+        ...(soc ? [{ name: 'SOC', type: 'line', yAxisIndex: 1, data: soc.map(x => +x.toFixed(1)), symbol: 'none', lineStyle: { width: 1.2, color: t.grid2, type: [2, 3] }, itemStyle: { color: t.grid2 } }] : [])] }));
+  }
+  function drawSzHeat() {
+    if (!szRes) return;
+    const t = theme();
+    chart('chSzHeat', baseOpt({ tooltip: { trigger: 'item', formatter: (p) => `${MON_ALL[p.value[1]]} ${String(p.value[0]).padStart(2, '0')}:00<br><b>${p.value[2]} %</b> of electrolyser rating` }, grid: { left: 44, right: 16, top: 16, bottom: 64 },
+      xAxis: { type: 'category', data: [...Array(24).keys()], splitArea: { show: false } }, yAxis: { type: 'category', data: MON_ALL, inverse: true },
+      visualMap: { min: 0, max: 100, orient: 'horizontal', left: 'center', bottom: 4, itemHeight: 160, textStyle: { color: t.text }, inRange: { color: ['#FF8A7A', '#FFC3A8', '#FFF2CC', '#C6EEDF', '#4CC3A0'] } },
+      series: [{ type: 'heatmap', data: szRes.heat, itemStyle: { borderColor: t.surface, borderWidth: 1 } }] }));
+  }
+  function drawSzBal() {
+    if (!szRes) return;
+    const t = theme(), A = szRes.annual, g = (x) => +(x / 1000).toFixed(1);
+    const loss = A.chg - A.dis;
+    chart('chSzBal', baseOpt({ grid: { left: 110, right: 30, top: 30, bottom: 24 }, tooltip: { trigger: 'item', formatter: (p) => `${p.seriesName}: ${fmt(p.value, 1)} GWh` },
+      xAxis: { type: 'value', name: 'GWh/yr' }, yAxis: { type: 'category', data: ['Use', 'Supply'], inverse: true },
+      series: [
+        { name: 'Solar', type: 'bar', stack: 's', data: [null, g(A.solar)], itemStyle: { color: t.solar } },
+        { name: 'Wind', type: 'bar', stack: 's', data: [null, g(A.wind)], itemStyle: { color: t.wind } },
+        { name: 'Electrolysers', type: 'bar', stack: 's', data: [g(A.elec), null], itemStyle: { color: t.h2 } },
+        { name: 'NH₃ plant / aux', type: 'bar', stack: 's', data: [g(A.aux), null], itemStyle: { color: t.nh3 } },
+        { name: 'BESS losses / residual', type: 'bar', stack: 's', data: [g(Math.max(0, loss)), null], itemStyle: { color: t.bess } },
+        { name: 'Curtailed', type: 'bar', stack: 's', data: [g(A.curt), null], itemStyle: { color: t.curt } }] }));
+  }
+  function drawSzTable() {
+    const el = $('#szTable'); if (!el || !szRes) return;
+    const M = szRes.months, W = szRes.wb, A = szRes.annual;
+    const b = (ok, txt) => `<span class="badge ${ok ? '' : 'red'}">${txt}</span>`;
+    el.innerHTML = `<table class="t"><thead><tr><th rowspan="2">Month</th><th colspan="5" class="c">Workbook average-day method</th><th colspan="8" class="c">Hourly chronological dispatch</th></tr>
+      <tr><th class="n">Ratio (C89)</th><th class="n">NH₃ t/30 d (E89)</th><th class="n">Lac/day (C122)</th><th class="n">BESS factor</th><th class="n">Stored MWh/d</th>
+      <th class="n">NH₃ t</th><th class="n">Demand t</th><th class="n">Achieved</th><th class="n">Gap t</th><th class="n">Flat h/day</th><th class="n">Elec. CF</th><th class="n">Curtailed MWh</th><th class="n">From BESS MWh</th></tr></thead><tbody>
+      ${M.map((m, i) => { const w = W[i]; return `<tr class="${m.met ? '' : 'szfail'}"><td>${MON_ALL[i]}</td><td class="n">${b(w.ratio >= 1, fmt(w.ratio, 3))}</td><td class="n">${fmt(w.prod30)}</td><td class="n">${fmt(w.lacDay, 2)}</td><td class="n">${fmt(w.fRaw, 3)}</td><td class="n">${fmt(w.stored)}</td>
+        <td class="n">${fmt(m.nh3)}</td><td class="n">${fmt(m.target)}</td><td class="n">${b(m.met, pct(m.ratio))}</td><td class="n">${m.gap > 0.5 ? fmt(m.gap) : '0'}</td><td class="n">${b(m.flatDay >= SZ().flatHrs - 1e-9, fmt(m.flatDay, 1))}</td><td class="n">${pct(m.elecCF)}</td><td class="n">${fmt(m.curt)}</td><td class="n">${fmt(m.dis)}</td></tr>`; }).join('')}
+      <tr class="tot"><td>Year</td><td class="n">${fmt(W.reduce((s, x) => s + x.ratio, 0) / 12, 3)}</td><td class="n">${fmt(W.reduce((s, x) => s + x.prod30, 0))}</td><td class="n">${fmt(W.reduce((s, x) => s + x.lacDay, 0) / 12, 2)}</td><td></td><td></td>
+        <td class="n">${fmt(A.nh3)}</td><td class="n">${fmt(A.target)}</td><td class="n">${b(A.ratio >= 0.9995, pct(A.ratio))}</td><td class="n">${fmt(A.shortfall)}</td><td class="n">${fmt(A.flatDay, 1)}</td><td class="n">${pct(A.elecCF)}</td><td class="n">${fmt(A.curt)}</td><td class="n">${fmt(A.dis)}</td></tr></tbody></table>`;
+  }
+  function drawPins() {
+    const el = $('#szPins'); if (!el) return;
+    const P = S.sizePins;
+    if (!P.length) { el.innerHTML = '<div class="small muted">No scenarios pinned yet.</div>'; return; }
+    const minLac = Math.min(...P.filter(p => p.met === 12).map(p => p.lac));
+    el.innerHTML = `<div style="overflow:auto"><table class="t"><thead><tr><th>Scenario</th><th class="n">Solar MWp</th><th class="n">Wind MW</th><th class="n">BESS MWh</th><th class="n">NH₃ t/yr</th><th class="n">Achieved</th><th class="n">Months met</th><th class="n">Flat h/d (worst)</th><th class="n">Lac/day</th><th class="n">Lac/month</th><th class="n">Lac/yr</th><th class="n">Rs/t NH₃</th><th class="n">Curtailed</th><th class="n">Elec. CF</th><th></th></tr></thead><tbody>
+      ${P.map((p, i) => `<tr><td><b>${esc(p.name)}</b>${p.met === 12 && p.lac === minLac ? ' <span class="badge gold">least cost</span>' : ''}</td><td class="n">${fmt(p.solar)}</td><td class="n">${fmt(p.wind)}</td><td class="n">${fmt(p.bess)}</td><td class="n">${fmt(p.nh3)}</td><td class="n">${pct(p.ratio)}</td><td class="n"><span class="badge ${p.met === 12 ? '' : 'red'}">${p.met}/12</span></td><td class="n">${fmt(p.flat, 1)}</td><td class="n">${fmt(p.lac, 2)}</td><td class="n">${fmt(p.lacM, 0)}</td><td class="n">${fmt(p.lacY, 0)}</td><td class="n">${fmt(p.rsT)}</td><td class="n">${pct(p.curt)}</td><td class="n">${pct(p.cf)}</td>
+      <td><button class="btn sm" data-szact="load" data-i="${i}">Load</button> <button class="btn sm ghost" data-szact="del" data-i="${i}">✕</button></td></tr>`).join('')}</tbody></table></div>`;
+  }
+  async function runSzSearch(full, flatBtn) {
+    if (!R.profile) return toast('Load an RE profile first.');
+    const O = S.sizingOpt, n = Math.max(4, Math.min(21, Math.round(O.steps)));
+    const lin = (a, b, k) => [...Array(k).keys()].map(i => +(a + (b - a) * i / (k - 1)).toFixed(1));
+    const sArr = lin(0, O.sMax, n), wArr = lin(0, O.wMax, n), bArr = full ? lin(0, O.bMax, Math.max(4, Math.min(9, Math.round(n / 2)))) : [SZ().bessMWh];
+    busy(true, full ? 'Searching least-cost sizing…' : 'Building feasibility map…', 0, `${sArr.length * wArr.length * bArr.length} dispatch runs`);
+    const t0 = performance.now(); const all = [];
+    for (let k = 0; k < bArr.length; k++) {
+      const r = TRE.optimiseSizing(SZ(), R.profile.solar, R.profile.wind, { sArr, wArr, bArr: [bArr[k]], crit: O.crit, withDemand: O.withDemand });
+      all.push(...r.grid); busy(true, null, (k + 1) / bArr.length, `BESS ${fmt(bArr[k])} MWh`); await new Promise(r => setTimeout(r, 0));
+    }
+    busy(false);
+    const okC = all.filter(g => g.ok).sort((a, b) => a.lac - b.lac);
+    // map: per (s, w) best over BESS options
+    const cell = new Map();
+    for (const g of all) { const key = g.s + '|' + g.w, c = cell.get(key); const better = !c || (g.ok && !c.ok) || (g.ok === c.ok && (g.ok ? g.lac < c.lac : (O.crit === 'flat' ? g.flat > c.flat : g.ratio > c.ratio))); if (better) cell.set(key, g); }
+    const met = O.metric, t = theme();
+    const val = (g) => met === 'flat' ? +g.flat.toFixed(1) : met === 'met' ? g.met : met === 'ratio' ? +(g.ratio * 100).toFixed(1) : (g.ok ? +g.lac.toFixed(1) : null);
+    const data = []; sArr.forEach((s, i) => wArr.forEach((w, j) => { const g = cell.get(s + '|' + w); data.push({ value: [i, j, val(g)], g }); }));
+    const vs = data.map(d => d.value[2]).filter(v => v != null);
+    chart('chSzMap', baseOpt({ tooltip: { trigger: 'item', formatter: (p) => { const g = p.data.g; return `Solar ${fmt(g.s)} MWp · Wind ${fmt(g.w)} MW · BESS ${fmt(g.b)} MWh<br>Flat-line ${fmt(g.flat, 1)} h/day worst month (${fmt(g.flatAvg, 1)} avg)<br>Months met ${g.met}/12 · annual ${pct(g.ratio)}<br>${fmt(g.lac, 2)} Lac/day · curtailed ${pct(g.curt)}${g.ok ? '<br><b>meets criterion</b>' : ''}`; } },
+      grid: { left: 64, right: 84, top: 16, bottom: 50 }, xAxis: { type: 'category', data: sArr, name: 'Solar MWp', nameLocation: 'middle', nameGap: 30 }, yAxis: { type: 'category', data: wArr, name: 'Wind MW', nameLocation: 'middle', nameGap: 46 },
+      visualMap: { min: vs.length ? Math.min(...vs) : 0, max: vs.length ? Math.max(...vs) : 1, calculable: true, right: 4, top: 'center', textStyle: { color: t.text }, inRange: { color: met === 'lac' ? ['#7FDDBF', '#C6EEDF', '#FFF2CC', '#FFC3A8', '#FF8A7A'] : ['#FF8A7A', '#FFC3A8', '#FFF2CC', '#C6EEDF', '#4CC3A0'] } },
+      series: [{ type: 'heatmap', data, label: { show: sArr.length * wArr.length <= 144, fontSize: 9, color: '#3B3757', formatter: (p) => p.value[2] == null ? '·' : String(p.value[2]) }, itemStyle: { borderColor: t.surface, borderWidth: 1.5, borderRadius: 3 },
+        emphasis: { itemStyle: { borderColor: t.textMain, borderWidth: 2 } } }] }));
+    const ch = echarts.getInstanceByDom($('#chSzMap')); ch.off('click'); ch.on('click', (p) => { const g = p.data && p.data.g; if (g) { applySz(g.s, g.w, g.b); toast(`Loaded ${fmt(g.s)} MWp solar · ${fmt(g.w)} MW wind · ${fmt(g.b)} MWh BESS`); } });
+    szTop = okC.slice(0, 6);
+    const bst = szTop[0];
+    const bestCard = bst ? `<div class="kpi" style="--accent:var(--gold)"><div class="l">${O.crit === 'flat' ? `Least RE OPEX with flat-line ≥ ${fmt(SZ().flatHrs, 1)} h/day${O.withDemand ? ' + monthly demand' : ''}` : 'Least RE OPEX meeting the criterion'}</div><div class="v">${fmt(bst.lac, 2)}<small>Lac/day</small></div><div class="s">${fmt(bst.lacM, 0)} Lac/month · ${fmt(bst.lacY, 0)} Lac/yr<br>${fmt(bst.s)} MWp solar · ${fmt(bst.w)} MW wind · ${fmt(bst.b)} MWh BESS<br>Flat-line ${fmt(bst.flat, 1)} h/day in the worst month · NH₃ ${pct(bst.ratio)} of demand</div></div>` : '';
+    if (bst && flatBtn) applySz(bst.s, bst.w, bst.b);
+    $('#szBest').innerHTML = bestCard + `<div class="small muted mb mt">${all.length} dispatch runs in ${fmt((performance.now() - t0) / 1000, 1)} s · ${okC.length} meet the criterion</div>` + (szTop.length ? `<table class="t"><thead><tr><th>#</th><th class="n">Solar MWp</th><th class="n">Wind MW</th><th class="n">BESS MWh</th><th class="n">Flat h/d</th><th class="n">Lac/day</th><th></th></tr></thead><tbody>${szTop.map((g, i) => `<tr><td>${i === 0 ? '<span class="badge gold">1</span>' : i + 1}</td><td class="n">${fmt(g.s)}</td><td class="n">${fmt(g.w)}</td><td class="n">${fmt(g.b)}</td><td class="n">${fmt(g.flat, 1)}</td><td class="n">${fmt(g.lac, 2)}</td><td><button class="btn sm" data-szact="best" data-i="${i}">Load</button></td></tr>`).join('')}</tbody></table>` : emptyState('No feasible combination', 'Extend the search ranges or relax the criterion.'));
+  }
+  async function exportSizing() {
+    if (!szRes) return toast('No sizing result yet.');
+    const wb = new ExcelJS.Workbook(), z = SZ(), A = szRes.annual, c = szRes.cost;
+    const ws = wb.addWorksheet('Summary'); ws.columns = [{ width: 42 }, { width: 18 }, { width: 14 }];
+    ws.addRow(['HyProfile — RE sizing check']).font = { bold: true, size: 14 }; ws.addRow([]);
+    const rows = [['Solar PV capacity', z.solar, 'MWp'], ['Wind capacity', z.wind, 'MW'], ['BESS energy', z.bessMWh, 'MWh'], ['BESS power', szRes.bessMW, 'MW'], ['BESS round-trip efficiency', z.rte, '%'], ['Electrolyser load', z.elecMW, 'MW'], ['NH₃ plant / auxiliary load', z.auxMW, 'MW'],
+      ['Specific consumption', z.sec, 'kWh/kg'], ['Availability', z.avail, '%'], ['Demand', z.target, 't/month'], ['Solar tariff', z.pSolar, 'Rs/kWh'], ['Wind tariff', z.pWind, 'Rs/kWh'], ['BESS tariff', z.pBess, 'Rs/kWh'], [],
+      ['Annual NH₃ production', Math.round(A.nh3), 't'], ['Annual demand', Math.round(A.target), 't'], ['Achievement', +(A.ratio * 100).toFixed(2), '%'], ['Months meeting demand', A.monthsMet, '/12'], ['RE OPEX cost', +c.lacDay.toFixed(3), 'Lac/day'], ['RE OPEX cost', +c.lacMonth.toFixed(1), 'Lac/month'], ['RE OPEX cost', +c.lacYr.toFixed(0), 'Lac/yr'], ['Flat-line threshold', z.flatPct, '% of load'], ['Flat-line hours, annual mean', +A.flatDay.toFixed(2), 'h/day'], ['Flat-line hours, worst month', +A.minFlatDay.toFixed(2), 'h/day'],
+      ['RE cost per tonne NH₃', Math.round(c.rsPerT), 'Rs/t'], ['Electrolyser capacity factor', +(A.elecCF * 100).toFixed(2), '%'], ['Curtailment', +(A.curtShare * 100).toFixed(2), '%'], ['BESS equivalent cycles', Math.round(A.cycles), '/yr']];
+    rows.forEach(r => ws.addRow(r));
+    const wm = wb.addWorksheet('Monthly');
+    const h = wm.addRow(['Month', 'WB ratio (C89)', 'WB NH3 t/30d (E89)', 'WB Lac/day (C122)', 'WB BESS factor', 'WB stored MWh/d', 'Solar MWh', 'Wind MWh', 'Into BESS MWh', 'From BESS MWh', 'Curtailed MWh', 'Electrolyser MWh', 'Aux MWh', 'NH3 t', 'Demand t', 'Achieved %', 'Met', 'Flat-line h/day']); U.hdrStyle(h);
+    szRes.months.forEach((m, i) => { const w = szRes.wb[i]; const r = wm.addRow([MON_ALL[i], +w.ratio.toFixed(4), +w.prod30.toFixed(1), +w.lacDay.toFixed(3), +w.fRaw.toFixed(4), +w.stored.toFixed(1), Math.round(m.solar), Math.round(m.wind), Math.round(m.chg), Math.round(m.dis), Math.round(m.curt), Math.round(m.elec), Math.round(m.aux), Math.round(m.nh3), Math.round(m.target), +(m.ratio * 100).toFixed(2), m.met ? 'Yes' : 'No', +m.flatDay.toFixed(2)]);
+      if (!m.met) r.eachCell(cc => { cc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE3DF' } }; }); });
+    wm.columns.forEach(col => { col.width = 15; });
+    const wh = wb.addWorksheet('Hourly');
+    U.hdrStyle(wh.addRow(['Date', 'Solar MW', 'Wind MW', 'Into BESS MW', 'From BESS MW', 'Curtailed MW', 'Electrolyser MW', 'Aux MW', 'BESS SOC %']));
+    const D = szRes.D;
+    for (let i = 0; i < 8760; i++) wh.addRow([U.excelDate(i), +(z.solar / 100 * R.profile.solar[i]).toFixed(3), +(z.wind / 100 * R.profile.wind[i]).toFixed(3), +D.chg[i].toFixed(3), +D.dis[i].toFixed(3), +D.curt[i].toFixed(3), +D.elec[i].toFixed(3), +D.aux[i].toFixed(3), +(D.soc[i] * 100).toFixed(2)]);
+    wh.getColumn(1).numFmt = 'dd-mmm hh:mm'; wh.columns.forEach(col => { col.width = 14; });
+    const buf = await wb.xlsx.writeBuffer();
+    U.download(`HyProfile_RE_Sizing_${fmt(z.solar)}S_${fmt(z.wind)}W_${fmt(z.bessMWh)}B.xlsx`.replace(/,/g, ''), new Blob([buf], { type: U.XLSX_MIME }));
+  }
+
+  const RENDER = { sizing: renderSizing, site: renderSite, pv: renderPV, wind: renderWind, profile: renderProfile, plant: renderPlant, econ: renderEcon, explore: renderExplore, docs: renderDocs };
+  const UPDATE = { sizing: updateSizing, site: updateSite, pv: updatePV, wind: updateWind, profile: updateProfile, plant: updatePlant, econ: updateEcon, explore: updateExplore };
 
   /* =================================================================
    *  FIELD CHANGE ROUTING
@@ -1184,6 +1509,13 @@
       if (R.weather && ['basis', 'year', 'wGhi', 'wDni', 'wT', 'wWind'].includes(key)) schedule(0);
     } else if (root === 'site') {
       if ((key === 'lat' || key === 'lon') && ev === 'change') { setSite(S.site.lat, S.site.lon, true); map && map.setView([S.site.lat, S.site.lon]); }
+      if ((key === 'wlat' || key === 'wlon') && ev === 'change') setWindSite(S.site.wlat, S.site.wlon, true);
+      if (key === 'windSep' && ev === 'change') {
+        if (v && S.site.wlat === S.site.lat && S.site.wlon === S.site.lon) { S.site.wlat = +(S.site.lat + 0.25).toFixed(5); S.site.wlon = +(S.site.lon + 0.25).toFixed(5); S.site.welev = S.site.elev; S.site.wplace = `Wind site ${S.site.wlat.toFixed(3)}°, ${S.site.wlon.toFixed(3)}°`; }
+        U.persist();
+        if (R.weather) { R.weather = null; R.weatherW = null; R.re = null; toast(v ? 'Separate wind site enabled — fetch the resource data again.' : 'Single site restored — fetch the resource data again.'); }
+        renderSite(); updateSite(); rendered.wind = false;
+      }
       if (key === 'tz' && R.weather) schedule(0);
       chrome();
     } else if (root === 'prof') {
@@ -1192,6 +1524,7 @@
       if (ev === 'change' || ev === 'input') { if (S.plantCase !== '__custom' && TRE.PLANT_CASES[S.plantCase] && key in TRE.PLANT_CASES[S.plantCase]) { S.plantCase = '__custom'; const cs = $('#caseSel'); if (cs) cs.value = '__custom'; } }
       schedule(2);
     } else if (root === 'fin') schedule(3);
+    else if (root === 'sizing') { clearTimeout(szDeb); szDeb = setTimeout(() => { sizingRun(); updateSizing(); }, ev === 'input' ? 60 : 0); }
   });
 
   /* =================================================================
@@ -1206,7 +1539,7 @@
     try {
       const d = JSON.parse(await file.text());
       U.setS(U.mergeDeep(U.defaultState(), d));
-      R.weather = null; R.re = null;
+      R.weather = null; R.weatherW = null; R.re = null;
       Object.keys(rendered).forEach(k => rendered[k] = false);
       buildProfile(); computePlant(); go(S.page || 'site'); toast('Project opened');
     } catch (e) { toast('Not a valid project file: ' + e.message); }
